@@ -8,9 +8,9 @@
   ansible.builtin.assert:
     that:
       - release_api_image is defined
-      - release_api_image is match('^ghcr\.io/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/api@sha256:[a-f0-9]{64}$')
+      - release_api_image is match('^ghcr\.io/areeb8792/alg-ecom/api@sha256:[a-f0-9]{64}$')
       - release_web_image is defined
-      - release_web_image is match('^ghcr\.io/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/web@sha256:[a-f0-9]{64}$')
+      - release_web_image is match('^ghcr\.io/areeb8792/alg-ecom/web@sha256:[a-f0-9]{64}$')
       - release_commit_sha is defined
       - release_commit_sha is match('^[a-f0-9]{7,40}$')
     fail_msg: >-
