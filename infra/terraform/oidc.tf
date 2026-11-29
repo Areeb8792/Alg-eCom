@@ -229,7 +229,9 @@ resource "aws_iam_policy" "github_deploy_policy" {
         Effect = "Allow"
         Action = [
           "ec2:DescribeInstances",
-          "ec2:DescribeTags"
+          "ec2:DescribeTags",
+          "ec2:DescribeAvailabilityZones",
+          "ec2:DescribeRegions"
         ]
         Resource = "*"
       },
