@@ -26,6 +26,8 @@ RUN npm run build --workspace=@algions/api
 # Stage 2: Production Minimal Runtime
 FROM node:24.22.2-alpine AS runner
 
+RUN apk update && apk upgrade --no-cache
+
 WORKDIR /usr/src/app
 
 ENV NODE_ENV=production
