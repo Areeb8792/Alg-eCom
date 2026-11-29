@@ -24,7 +24,7 @@ COPY apps/web/src/ ./apps/web/src/
 RUN npm run build --workspace=@algions/web
 
 # Stage 2: Production Nginx Server (Maintained Stable Release)
-FROM nginx:1.30.6-alpine AS runner
+FROM nginx:alpine AS runner
 
 # Update system packages to apply latest security patches and install runtime utilities
 RUN apk update && apk upgrade --no-cache && apk add --no-cache openssl bash
