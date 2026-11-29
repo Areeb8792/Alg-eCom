@@ -1,0 +1,105 @@
+---
+# ==============================================================================
+# Role: common — Base Host Hardening & Prerequisites
+# ==============================================================================
+
+- name: Update DNF cache
+  ansible.builtin.dnf:
+    update_cache: true
+
+- name: Install essential system packages
+  ansible.builtin.dnf:
+    name:
+      - git
+      - openssl
+      - ca-certificates
+      - tar
+      - gzip
+      - unzip
+      - jq
+      - nvme-cli
+      - e2fsprogs
+      - xfsprogs
+      - dnf-automatic
+    state: present
+
+- name: Enable automatic security updates via dnf-automatic
+  ansible.builtin.systemd:
+    name: dnf-automatic.timer
+    enabled: true
+    state: started
+
+- name: Create dedicated application group
+  ansible.builtin.group:
+    name: "{{ app_group }}"
+    state: present
+
+- name: Create dedicated application user
+  ansible.builtin.user:
+    name: "{{ app_user }}"
+    group: "{{ app_group }}"
+    shell: /bin/bash
+    home: "{{ app_dir }}"
+    create_home: false
+    state: present
+
+- name: Create application directory hierarchy
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0755'
+  loop:
+    - "{{ app_dir }}"
+    - "{{ app_dir }}/data"
+    - "{{ app_dir }}/backups"
+    - "{{ app_dir }}/scripts"
+    - "{{ app_dir }}/releases"
+    - "{{ app_dir }}/infra/nginx/ssl"
+    - "{{ app_dir }}/infra/nginx/conf.d"
+    - "{{ app_dir }}/infra/nginx/templates"
+    - "{{ app_dir }}/infra/postgres/init"
+
+- name: Check if swapfile exists
+  ansible.builtin.stat:
+    path: /swapfile
+  register: swapfile_stat
+
+- name: Create 2GB swapfile for memory safety under peak bursts
+  ansible.builtin.command:
+    cmd: "dd if=/dev/zero of=/swapfile bs=1M count=2048"
+  when: not swapfile_stat.stat.exists
+
+- name: Set permissions on swapfile
+  ansible.builtin.file:
+    path: /swapfile
+    owner: root
+    group: root
+    mode: '0600'
+  when: not swapfile_stat.stat.exists
+
+- name: Format swapfile
+  ansible.builtin.command:
+    cmd: "mkswap /swapfile"
+  when: not swapfile_stat.stat.exists
+
+- name: Activate swapfile
+  ansible.builtin.command:
+    cmd: "swapon /swapfile"
+  when: not swapfile_stat.stat.exists
+
+- name: Ensure swapfile entry in /etc/fstab
+  ansible.posix.mount:
+    name: none
+    src: /swapfile
+    fstype: swap
+    opts: sw
+    state: present
+
+- name: Set swappiness to 10 for optimal low-latency memory management
+  ansible.posix.sysctl:
+    name: vm.swappiness
+    value: '10'
+    state: present
+    reload: true

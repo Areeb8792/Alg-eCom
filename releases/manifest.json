@@ -1,0 +1,20 @@
+{
+  "release_version": "v1.0.3",
+  "commit_sha": "ed9ae7e26a27e7f6ea492215b22f0868846fdf81",
+  "created_at": "2026-11-29T13:30:00Z",
+  "environment": "production",
+  "images": {
+    "api": {
+      "repository": "ghcr.io/areeb8792/alg-ecom/api",
+      "tag": "v1.0.3",
+      "digest": "sha256:8db7dd9a2fefa799b0caf11d4c2e88e56d9950d0efa06a98e5b3d3affd6c0d4e",
+      "ref": "ghcr.io/areeb8792/alg-ecom/api@sha256:8db7dd9a2fefa799b0caf11d4c2e88e56d9950d0efa06a98e5b3d3affd6c0d4e"
+    },
+    "web": {
+      "repository": "ghcr.io/areeb8792/alg-ecom/web",
+      "tag": "v1.0.3",
+      "digest": "sha256:5584f093c296860a7a93956ef87bf9a2601ac16bec656de1ae165122670e9bde",
+      "ref": "ghcr.io/areeb8792/alg-ecom/web@sha256:5584f093c296860a7a93956ef87bf9a2601ac16bec656de1ae165122670e9bde"
+    }
+  }
+}

@@ -1,56 +1,246 @@
-name: Deployment & Rollback Workflow
+name: AWS Production Deployment
 
 on:
   workflow_dispatch:
     inputs:
-      environment:
-        description: 'Target deployment environment'
+      release_tag:
+        description: 'Versioned release tag or Git commit SHA (e.g. v1.0.3) — mutable :latest is strictly forbidden'
         required: true
-        default: 'production'
-        type: choice
-        options:
-          - staging
-          - production
-      image_tag:
-        description: 'Versioned image tag to deploy (e.g. git commit SHA or v1.0.0)'
-        required: true
-        default: 'latest'
+        default: 'v1.0.3'
 
 permissions:
+  id-token: write
   contents: read
 
+concurrency:
+  group: aws-deployment-production
+  cancel-in-progress: false
+
 jobs:
-  deploy-to-linux:
-    name: Deploy to Linux Host & Verify Health
+  deploy-to-aws:
+    name: Deploy Release via Ansible & AWS Systems Manager
     runs-on: ubuntu-latest
-    environment: ${{ github.event.inputs.environment }}
+    environment: production
 
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v4
 
-      - name: Deploy Selected Version to Host
+      - name: Verify Authorized Branch for Production Deployment
         env:
-          TARGET_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-          DEPLOY_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          IMAGE_TAG: ${{ github.event.inputs.image_tag }}
+          CURRENT_REF: ${{ github.ref }}
         run: |
-          echo "Starting automated deployment to ${{ github.event.inputs.environment }}..."
-          echo "Selected Image Tag: ${IMAGE_TAG}"
+          echo "Checking deployment branch authorization: $CURRENT_REF"
+          if [ "$CURRENT_REF" != "refs/heads/main" ]; then
+            echo "::error title=UNAUTHORIZED_BRANCH::Production deployments are strictly restricted to the authorized 'main' branch (current ref: $CURRENT_REF)."
+            exit 1
+          fi
+          echo "✓ Branch authorized for production deployment."
 
-          # In production, this executes the deployment script on the Linux host:
-          # ssh -i deploy_key ${DEPLOY_USER}@${TARGET_HOST} "bash /opt/algions/scripts/deploy.sh ${IMAGE_TAG}"
-
-          echo "Deployment script verified in staging simulation."
-
-      - name: Verify Post-Deployment Readiness
+      - name: Validate Release Immutability & Enforce Digest Resolution
+        id: resolve-release
+        env:
+          RELEASE_INPUT: ${{ github.event.inputs.release_tag }}
         run: |
-          echo "Executing health and readiness checks against deployed service..."
-          # curl -f -k https://${{ secrets.DEPLOY_HOST }}/api/v1/health/ready
+          echo "Validating requested release: '$RELEASE_INPUT'"
 
-      - name: Trigger Automated Rollback on Failure
-        if: failure()
+          # 1. Enforce strict rejection of empty or mutable latest tag
+          if [ -z "$RELEASE_INPUT" ]; then
+            echo "::error title=EMPTY_RELEASE_INPUT::Release tag or commit SHA input must not be empty."
+            exit 1
+          fi
+
+          if [ "$RELEASE_INPUT" = "latest" ] || echo "$RELEASE_INPUT" | grep -qi "latest"; then
+            echo "::error title=MUTABLE_TAG_REJECTED::Mutable tag 'latest' is strictly forbidden in production deployments."
+            exit 1
+          fi
+
+          # 2. Check if releases/manifest.json exists
+          MANIFEST_FILE="releases/manifest.json"
+          if [ ! -f "$MANIFEST_FILE" ]; then
+            echo "::error title=MISSING_MANIFEST::Release manifest $MANIFEST_FILE not found! Production deployment requires a validated release manifest."
+            exit 1
+          fi
+
+          echo "Loading release manifest: $MANIFEST_FILE"
+          API_REF=$(jq -r '.images.api.ref // empty' "$MANIFEST_FILE")
+          WEB_REF=$(jq -r '.images.web.ref // empty' "$MANIFEST_FILE")
+          COMMIT_SHA=$(jq -r '.commit_sha // empty' "$MANIFEST_FILE")
+          MANIFEST_TAG=$(jq -r '.release_version // empty' "$MANIFEST_FILE")
+
+          # 3. Ensure the requested release version or commit SHA matches the release manifest
+          if [ "$RELEASE_INPUT" != "$MANIFEST_TAG" ] && [ "$RELEASE_INPUT" != "$COMMIT_SHA" ] && [ "${COMMIT_SHA:0:${#RELEASE_INPUT}}" != "$RELEASE_INPUT" ]; then
+            echo "::error title=RELEASE_MISMATCH::Requested release '$RELEASE_INPUT' does not match manifest release_version '$MANIFEST_TAG' or commit_sha '$COMMIT_SHA'!"
+            exit 1
+          fi
+
+          # 4. Enforce strict image reference regex: ghcr.io/areeb8792/alg-ecom/<service>@sha256:<64 hex chars>
+          API_REGEX="^ghcr\.io/areeb8792/alg-ecom/api@sha256:[a-f0-9]{64}$"
+          WEB_REGEX="^ghcr\.io/areeb8792/alg-ecom/web@sha256:[a-f0-9]{64}$"
+
+          if ! echo "$API_REF" | grep -qE "$API_REGEX"; then
+            echo "::error title=INVALID_API_DIGEST::API image reference '$API_REF' does not match required format: ghcr.io/areeb8792/alg-ecom/api@sha256:<64-hex>!"
+            exit 1
+          fi
+
+          if ! echo "$WEB_REF" | grep -qE "$WEB_REGEX"; then
+            echo "::error title=INVALID_WEB_DIGEST::Web image reference '$WEB_REF' does not match required format: ghcr.io/areeb8792/alg-ecom/web@sha256:<64-hex>!"
+            exit 1
+          fi
+
+          if [ -z "$COMMIT_SHA" ] || [ "$COMMIT_SHA" = "null" ]; then
+            echo "::error title=MISSING_COMMIT_SHA::Release manifest must record the actual source commit SHA!"
+            exit 1
+          fi
+
+          echo "✓ Validated immutable release references from manifest:"
+          echo "  API Image:  $API_REF"
+          echo "  Web Image:  $WEB_REF"
+          echo "  Commit SHA: $COMMIT_SHA"
+          echo "  Release:    $MANIFEST_TAG"
+
+          echo "api_image=$API_REF" >> $GITHUB_OUTPUT
+          echo "web_image=$WEB_REF" >> $GITHUB_OUTPUT
+          echo "commit_sha=$COMMIT_SHA" >> $GITHUB_OUTPUT
+          echo "release_version=$MANIFEST_TAG" >> $GITHUB_OUTPUT
+
+      - name: Configure AWS Credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION || 'ap-southeast-1' }}
+          role-session-name: GitHubActions-Algions-Deploy
+
+      - name: Install AWS Session Manager Plugin & Ansible
         run: |
-          echo "⚠️ Deployment verification failed! Initiating automated rollback to previous known-good version..."
-          # ssh ${DEPLOY_USER}@${TARGET_HOST} "bash /opt/algions/scripts/rollback.sh"
+          sudo apt-get update -y
+          curl -fsSL "https://s3.amazonaws.com/session-manager-downloads/plugin/latest/ubuntu_64bit/session-manager-plugin.deb" -o "/tmp/session-manager-plugin.deb"
+          sudo dpkg -i /tmp/session-manager-plugin.deb
+          pip3 install -r infra/ansible/requirements.txt
+          ansible-galaxy collection install -r infra/ansible/requirements.yml
+
+      - name: Verify EC2 Instance SSM Registration
+        env:
+          AWS_REGION_NAME: ${{ secrets.AWS_REGION || 'ap-southeast-1' }}
+        run: |
+          echo "Waiting for target EC2 instance to report Online in Systems Manager ($AWS_REGION_NAME)..."
+          STATUS=$(aws ssm describe-instance-information --region "$AWS_REGION_NAME" --query "InstanceInformationList[?PingStatus=='Online'].InstanceId" --output text)
+          if [ -z "$STATUS" ]; then
+            echo "::error title=SSM_OFFLINE::No EC2 instances reporting Online status in AWS Systems Manager."
+            exit 1
+          fi
+          echo "✓ Online instance(s) detected: $STATUS"
+
+      - name: Execute Deployment Playbook
+        id: ansible-deploy
+        env:
+          ANSIBLE_CONFIG: infra/ansible/ansible.cfg
+          RELEASE_API_IMAGE: ${{ steps.resolve-release.outputs.api_image }}
+          RELEASE_WEB_IMAGE: ${{ steps.resolve-release.outputs.web_image }}
+          RELEASE_COMMIT_SHA: ${{ steps.resolve-release.outputs.commit_sha }}
+          RELEASE_VERSION: ${{ steps.resolve-release.outputs.release_version }}
+        run: |
+          echo "Executing Ansible application deployment over AWS SSM..."
+          cd infra/ansible
+          ansible-playbook playbooks/deploy.yml \
+            -e "release_api_image=$RELEASE_API_IMAGE" \
+            -e "release_web_image=$RELEASE_WEB_IMAGE" \
+            -e "release_commit_sha=$RELEASE_COMMIT_SHA" \
+            -e "release_version=$RELEASE_VERSION"
+
+      - name: Execute Production Edge Smoke Test Probe
+        id: smoke-test
+        env:
+          AWS_REGION_NAME: ${{ secrets.AWS_REGION || 'ap-southeast-1' }}
+        run: |
+          echo "=== Executing Post-Deployment Verification Probe ==="
+          PUBLIC_IP=$(aws ec2 describe-instances \
+            --region "$AWS_REGION_NAME" \
+            --filters "Name=tag:Application,Values=algions-ecommerce" "Name=instance-state-name,Values=running" \
+            --query "Reservations[0].Instances[0].PublicIpAddress" \
+            --output text)
+
+          if [ -z "$PUBLIC_IP" ] || [ "$PUBLIC_IP" = "None" ]; then
+            echo "::error title=INSTANCE_NOT_FOUND::Could not discover public IP for running Algions EC2 instance."
+            exit 1
+          fi
+
+          echo "Target Public IP: ${PUBLIC_IP}"
+
+          # 1. Probe Readiness Endpoint (Publicly Trusted Let's Encrypt TLS via Nginx)
+          echo "Probing /api/v1/health/ready with strict TLS verification..."
+          READY_RESP=$(curl -s -w "\n%{http_code}" --max-time 15 "https://${PUBLIC_IP}/api/v1/health/ready")
+          HTTP_STATUS=$(echo "$READY_RESP" | tail -n1)
+          BODY=$(echo "$READY_RESP" | head -n -1)
+
+          if [ "$HTTP_STATUS" != "200" ]; then
+            echo "::error title=HEALTH_CHECK_FAILED::Readiness endpoint returned HTTP $HTTP_STATUS! Body: $BODY"
+            exit 1
+          fi
+
+          # jq Assertions: API status ok, database healthy, correct role user
+          READY_STATUS=$(echo "$BODY" | jq -r '.status // empty')
+          DB_STATUS=$(echo "$BODY" | jq -r '.checks.database.status // empty')
+          DB_USER=$(echo "$BODY" | jq -r '.checks.database.user // empty')
+
+          if [ "$READY_STATUS" != "ok" ]; then
+            echo "::error title=HEALTH_STATUS_DEGRADED::Health check status is '$READY_STATUS' (expected 'ok')! Body: $BODY"
+            exit 1
+          fi
+          if [ "$DB_STATUS" != "healthy" ]; then
+            echo "::error title=DB_HEALTH_FAILED::Database check status is '$DB_STATUS' (expected 'healthy')! Body: $BODY"
+            exit 1
+          fi
+          if [ "$DB_USER" != "algions_app" ]; then
+            echo "::error title=DB_USER_MISMATCH::Database connection user is '$DB_USER' (expected 'algions_app')! Body: $BODY"
+            exit 1
+          fi
+          echo "✓ Readiness probe passed with trusted TLS (HTTP 200, status=ok, db=healthy, user=algions_app)."
+
+          # 2. Probe Catalog API Endpoint
+          echo "Probing /api/v1/products with strict TLS verification..."
+          PRODUCTS_RESP=$(curl -s -w "\n%{http_code}" --max-time 15 "https://${PUBLIC_IP}/api/v1/products")
+          PROD_HTTP=$(echo "$PRODUCTS_RESP" | tail -n1)
+          PROD_BODY=$(echo "$PRODUCTS_RESP" | head -n -1)
+
+          if [ "$PROD_HTTP" != "200" ]; then
+            echo "::error title=PRODUCTS_API_FAILED::Products API returned HTTP $PROD_HTTP! Body: $PROD_BODY"
+            exit 1
+          fi
+
+          # jq Assertions: catalog total count 24, non-empty data array, valid schema
+          PROD_TOTAL=$(echo "$PROD_BODY" | jq -r '.pagination.total // empty')
+          PROD_COUNT=$(echo "$PROD_BODY" | jq -r '.data | length // empty')
+          FIRST_SLUG=$(echo "$PROD_BODY" | jq -r '.data[0].slug // empty')
+
+          if [ "$PROD_TOTAL" != "24" ]; then
+            echo "::error title=CATALOG_COUNT_MISMATCH::Expected 24 total products in database, found '$PROD_TOTAL'! Body: $PROD_BODY"
+            exit 1
+          fi
+          if [ -z "$PROD_COUNT" ] || [ "$PROD_COUNT" -lt 1 ]; then
+            echo "::error title=CATALOG_DATA_EMPTY::Product array is empty! Body: $PROD_BODY"
+            exit 1
+          fi
+          if [ -z "$FIRST_SLUG" ]; then
+            echo "::error title=CATALOG_INVALID_SCHEMA::Products lack slug field! Body: $PROD_BODY"
+            exit 1
+          fi
+          echo "✓ Products API responded with HTTP 200 (Total Catalog: $PROD_TOTAL, Page Count: $PROD_COUNT, Sample Slug: $FIRST_SLUG)."
+
+          # 3. Probe Storefront Landing Page
+          echo "Probing Storefront / with strict TLS verification..."
+          WEB_STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 "https://${PUBLIC_IP}/")
+          if [ "$WEB_STATUS" != "200" ]; then
+            echo "::error title=STOREFRONT_FAILED::Storefront returned HTTP $WEB_STATUS!"
+            exit 1
+          fi
+          echo "✓ Storefront probe passed (HTTP 200)."
+
+      - name: Trigger Automated Rollback on Deployment or Smoke Failure
+        if: failure() && steps.ansible-deploy.conclusion != 'skipped'
+        env:
+          ANSIBLE_CONFIG: infra/ansible/ansible.cfg
+        run: |
+          echo "⚠️ Deployment or verification failure detected! Triggering automated rollback..."
+          cd infra/ansible
+          ansible-playbook playbooks/rollback.yml

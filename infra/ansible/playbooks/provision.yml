@@ -1,0 +1,38 @@
+---
+# ==============================================================================
+# Algions Platform — Host Provisioning & Configuration Playbook
+# Sets up base packages, storage, Docker, secrets, TLS, monitoring, backups & systemd.
+# Target: Amazon Linux 2023 EC2 Host via AWS Systems Manager
+# ==============================================================================
+- name: Provision Algions Production Linux Host
+  hosts: all
+  become: true
+  gather_facts: true
+
+  roles:
+    - role: common
+      tags: [common, base]
+
+    - role: storage
+      tags: [storage, ebs]
+
+    - role: docker
+      tags: [docker]
+
+    - role: secrets
+      tags: [secrets]
+
+    - role: database
+      tags: [database]
+
+    - role: tls
+      tags: [tls, ssl]
+
+    - role: monitoring
+      tags: [monitoring, cloudwatch]
+
+    - role: backups
+      tags: [backups]
+
+    - role: systemd
+      tags: [systemd]

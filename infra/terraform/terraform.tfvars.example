@@ -1,5 +1,25 @@
-aws_region            = "us-east-1"
+# ==============================================================================
+# Algions Platform — Terraform Example Variables Configuration
+# Copy this file to terraform.tfvars and customize for your environment.
+# Never commit terraform.tfvars containing confidential credentials.
+# ==============================================================================
+
+aws_region            = "ap-southeast-1"
 environment           = "production"
-instance_type         = "t3.medium"
-allowed_ingress_cidrs = ["0.0.0.0/0"]
 app_name              = "algions-ecommerce"
+instance_type         = "t3.medium"
+vpc_cidr              = "10.0.0.0/16"
+public_subnet_cidr    = "10.0.1.0/24"
+allowed_ingress_cidrs = ["0.0.0.0/0"]
+root_volume_size      = 30
+backup_retention_days = 30
+log_retention_days    = 14
+github_repository     = "Areeb8792/Alg-eCom"
+
+# Optional Custom Domain & Route 53 Configuration:
+# domain_name     = "store.example.com"
+# route53_zone_id = "Z0123456789ABCDEF"
+
+# Optional Infrastructure Alerting:
+enable_alarms = true
+# alert_email   = "devops-alerts@example.com"

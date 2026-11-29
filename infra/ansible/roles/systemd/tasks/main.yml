@@ -1,0 +1,22 @@
+---
+# ==============================================================================
+# Role: systemd — Docker Compose System Service
+# Ensures the entire application stack auto-recovers upon host reboot.
+# ==============================================================================
+
+- name: Deploy algions.service systemd unit
+  ansible.builtin.template:
+    src: algions.service.j2
+    dest: /etc/systemd/system/algions.service
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Reload systemd daemon
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Enable algions.service on boot
+  ansible.builtin.systemd:
+    name: algions.service
+    enabled: true

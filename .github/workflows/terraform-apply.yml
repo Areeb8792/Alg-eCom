@@ -1,0 +1,55 @@
+name: Terraform Apply (Infrastructure Provisioning)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: 'Type "APPLY" to confirm infrastructure provisioning'
+        required: true
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: terraform-apply
+  cancel-in-progress: false
+
+jobs:
+  terraform-apply:
+    name: Provision AWS Infrastructure via Terraform
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - name: Verify Explicit User Confirmation
+        run: |
+          if [ "${{ github.event.inputs.confirmation }}" != "APPLY" ]; then
+            echo "❌ Error: Confirmation string must be exactly 'APPLY'. Provisioning aborted."
+            exit 1
+          fi
+
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+
+      - name: Configure AWS Credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_INFRA_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION || 'us-east-1' }}
+          role-session-name: GitHubActions-Terraform-Apply
+
+      - name: Initialize & Apply Primary Infrastructure
+        run: |
+          cd infra/terraform
+          terraform init \
+            -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" \
+            -backend-config="region=${{ secrets.AWS_REGION || 'us-east-1' }}" \
+            -backend-config="key=ecommerce/production.tfstate" \
+            -backend-config="use_lockfile=true"
+          terraform apply -auto-approve

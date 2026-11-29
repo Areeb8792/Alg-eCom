@@ -24,10 +24,10 @@ COPY apps/web/src/ ./apps/web/src/
 RUN npm run build --workspace=@algions/web
 
 # Stage 2: Production Nginx Server (Maintained Stable Release)
-FROM nginx:1.30.6-alpine AS runner
+FROM nginx:alpine AS runner
 
-# Install OpenSSL and Bash for runtime cert management
-RUN apk add --no-cache openssl bash
+# Update system packages to apply latest security patches and install runtime utilities
+RUN apk update && apk upgrade --no-cache && apk add --no-cache openssl bash
 
 # Remove default boilerplate configuration
 RUN rm -rf /etc/nginx/conf.d/* /usr/share/nginx/html/*

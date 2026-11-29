@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Algions TLS Certificate Renewal Check Twice Daily
+
+[Timer]
+OnCalendar=*-*-* 04,16:00:00 UTC
+RandomizedDelaySec=600
+Persistent=true
+
+[Install]
+WantedBy=timers.target

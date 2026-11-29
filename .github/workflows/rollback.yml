@@ -1,0 +1,50 @@
+name: Emergency Application Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment for rollback'
+        required: true
+        default: 'production'
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: aws-deployment-${{ github.event.inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  emergency-rollback:
+    name: Rollback Application Release via Ansible
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment }}
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION || 'ap-southeast-1' }}
+          role-session-name: GitHubActions-Algions-Rollback
+
+      - name: Install AWS Session Manager Plugin & Ansible
+        run: |
+          sudo apt-get update -y
+          curl -fsSL "https://s3.amazonaws.com/session-manager-downloads/plugin/latest/ubuntu_64bit/session-manager-plugin.deb" -o "/tmp/session-manager-plugin.deb"
+          sudo dpkg -i /tmp/session-manager-plugin.deb
+          pip3 install -r infra/ansible/requirements.txt
+          ansible-galaxy collection install -r infra/ansible/requirements.yml
+
+      - name: Execute Rollback Playbook
+        env:
+          ANSIBLE_CONFIG: infra/ansible/ansible.cfg
+        run: |
+          echo "Executing emergency rollback via Ansible over AWS SSM..."
+          cd infra/ansible
+          ansible-playbook playbooks/rollback.yml

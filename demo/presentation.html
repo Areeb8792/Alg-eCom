@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>HEAVYWEIGHT // DevOps & Cloud Engineering Architecture</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700&family=JetBrains+Mono:wght@400;600;700&family=Cabinet+Grotesk:wght@800;900&display=swap');
+
+    :root {
+      --bg: #E3E2DE;
+      --ink: #1B0E0D;
+      --red: #C72A09;
+      --neon: #31EF07;
+      --brown: #61220F;
+      --border: #1B0E0D;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: var(--bg);
+      color: var(--ink);
+      font-family: 'Space Grotesk', sans-serif;
+      overflow-x: hidden;
+      line-height: 1.4;
+    }
+
+    .slide {
+      width: 100vw;
+      min-height: 100vh;
+      padding: 60px 80px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      border-bottom: 4px solid var(--border);
+      position: relative;
+    }
+
+    .header-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 2px solid var(--border);
+      padding-bottom: 20px;
+      margin-bottom: 40px;
+    }
+
+    .brand {
+      font-family: 'Cabinet Grotesk', sans-serif;
+      font-size: 28px;
+      font-weight: 900;
+      letter-spacing: -1px;
+      text-transform: uppercase;
+    }
+
+    .badge {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 6px 12px;
+      border: 1px solid var(--border);
+      text-transform: uppercase;
+      background: var(--ink);
+      color: var(--neon);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .badge-pulse {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--neon);
+      box-shadow: 0 0 10px var(--neon);
+    }
+
+    h1 {
+      font-family: 'Cabinet Grotesk', sans-serif;
+      font-size: 64px;
+      font-weight: 900;
+      line-height: 1.05;
+      text-transform: uppercase;
+      letter-spacing: -2px;
+      margin-bottom: 20px;
+    }
+
+    h2 {
+      font-family: 'Cabinet Grotesk', sans-serif;
+      font-size: 42px;
+      font-weight: 900;
+      text-transform: uppercase;
+      letter-spacing: -1px;
+      margin-bottom: 24px;
+      color: var(--red);
+    }
+
+    .lead {
+      font-size: 20px;
+      max-width: 900px;
+      margin-bottom: 40px;
+      color: #3d3b38;
+      font-weight: 500;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 24px;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 32px;
+    }
+
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 20px;
+    }
+
+    .card {
+      border: 2px solid var(--border);
+      background: rgba(255, 255, 255, 0.4);
+      padding: 24px;
+      position: relative;
+    }
+
+    .card-title {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--red);
+      text-transform: uppercase;
+      margin-bottom: 12px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .card-body {
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    .terminal-window {
+      background: #11100F;
+      color: #ECEAE4;
+      border: 2px solid var(--border);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 13px;
+      padding: 20px;
+      border-radius: 4px;
+      box-shadow: 8px 8px 0px rgba(0,0,0,0.15);
+      margin-top: 20px;
+      overflow-x: auto;
+    }
+
+    .term-header {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 16px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid #333;
+    }
+
+    .term-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+    }
+
+    .dot-red { background: #FF5F56; }
+    .dot-yellow { background: #FFBD2E; }
+    .dot-green { background: #27C93F; }
+
+    .term-line {
+      margin-bottom: 6px;
+      display: flex;
+      gap: 12px;
+    }
+
+    .prompt { color: var(--neon); font-weight: 700; }
+    .dim { opacity: 0.5; }
+    .highlight { color: #58A6FF; font-weight: 600; }
+    .success { color: var(--neon); }
+    .warning { color: #E3B341; }
+
+    .arch-flow {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: white;
+      border: 2px solid var(--border);
+      padding: 24px;
+      margin: 24px 0;
+    }
+
+    .flow-node {
+      border: 2px solid var(--border);
+      padding: 16px 20px;
+      text-align: center;
+      background: var(--bg);
+      min-width: 160px;
+    }
+
+    .node-title {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: var(--red);
+    }
+
+    .node-name {
+      font-size: 16px;
+      font-weight: 700;
+      margin-top: 4px;
+    }
+
+    .flow-arrow {
+      font-size: 24px;
+      color: var(--ink);
+      font-weight: 900;
+    }
+
+    .footer-bar {
+      border-top: 2px solid var(--border);
+      padding-top: 20px;
+      margin-top: 40px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      opacity: 0.7;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- SLIDE 1: TITLE & EXECUTIVE ARCHITECTURE -->
+  <section class="slide" id="slide-1">
+    <div>
+      <div class="header-bar">
+        <div class="brand">HEAVYWEIGHT // SEASON 04</div>
+        <div class="badge"><span class="badge-pulse"></span> DEVOPS & INFRASTRUCTURE DEMONSTRATION</div>
+      </div>
+      <p class="badge" style="background: transparent; color: var(--ink); border: none; padding: 0; margin-bottom: 12px;">ENGINEERING ASSESSMENT DEMONSTRATION</p>
+      <h1>Cloud Deployment &<br>CI/CD E-Commerce Platform</h1>
+      <p class="lead">
+        A production-grade, brutalist luxury fashion e-commerce architecture engineered with Node.js 24, React 18, PostgreSQL 16, Nginx, Prometheus, Grafana, Docker multi-stage pipelines, and automated cloud deployments on Neon, Render, and Vercel.
+      </p>
+
+      <div class="arch-flow">
+        <div class="flow-node">
+          <div class="node-title">Client Browser</div>
+          <div class="node-name">HTTPS :443</div>
+        </div>
+        <div class="flow-arrow">&rarr;</div>
+        <div class="flow-node">
+          <div class="node-title">Reverse Proxy</div>
+          <div class="node-name">Nginx 1.25 / TLS</div>
+        </div>
+        <div class="flow-arrow">&rarr;</div>
+        <div class="flow-node">
+          <div class="node-title">Application API</div>
+          <div class="node-name">Express / Node 24</div>
+        </div>
+        <div class="flow-arrow">&rarr;</div>
+        <div class="flow-node">
+          <div class="node-title">Database</div>
+          <div class="node-name">Postgres 16 / Neon</div>
+        </div>
+        <div class="flow-arrow">&rarr;</div>
+        <div class="flow-node">
+          <div class="node-title">Observability</div>
+          <div class="node-name">Prometheus + Grafana</div>
+        </div>
+      </div>
+
+      <div class="grid-4">
+        <div class="card">
+          <div class="card-title"><span>01. Containerisation</span><span>DOCKER</span></div>
+          <div class="card-body">Multi-stage Alpine builds with non-root UID 1000 execution, layer caching, and health probes.</div>
+        </div>
+        <div class="card">
+          <div class="card-title"><span>02. CI/CD Pipeline</span><span>ACTIONS</span></div>
+          <div class="card-body">32-gate pipeline: Typecheck, ESLint, Gitleaks, Vitest concurrency, Playwright E2E, and Trivy 0-CVE scans.</div>
+        </div>
+        <div class="card">
+          <div class="card-title"><span>03. Database Security</span><span>NEON PG16</span></div>
+          <div class="card-body">Role separation: algions_admin for DDL, algions_app for runtime DML, and append-only audit trails.</div>
+        </div>
+        <div class="card">
+          <div class="card-title"><span>04. Observability</span><span>METRICS</span></div>
+          <div class="card-body">Prometheus custom metrics exporter (/api/v1/metrics), database_up probe, and Grafana monitoring.</div>
+        </div>
+      </div>
+    </div>
+    <div class="footer-bar">
+      <div>REPOSITORY: https://github.com/Areeb8792/Alg-eCom</div>
+      <div>PRODUCTION RELEASE: v1.0.4 | MAIN BRANCH</div>
+    </div>
+  </section>
+
+  <!-- SLIDE 2: MULTI-STAGE DOCKER & CONTAINER ARCHITECTURE -->
+  <section class="slide" id="slide-2">
+    <div>
+      <div class="header-bar">
+        <div class="brand">HEAVYWEIGHT // CONTAINER ARCHITECTURE</div>
+        <div class="badge">DOCKER COMPOSE & MULTI-STAGE BUILDS</div>
+      </div>
+      <h2>Production Containerization</h2>
+      <p class="lead">Isolated container orchestration with zero-trust networking, named persistent volumes, and non-root execution.</p>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title"><span>Service Topology</span><span>COMPOSE V2</span></div>
+          <div class="card-body">
+            <ul style="list-style: none; line-height: 2;">
+              <li><strong>algions-nginx:</strong> Edge SSL/TLS termination, HTTP-to-HTTPS redirect, rate limiting, and reverse proxy routing.</li>
+              <li><strong>algions-api:</strong> Node 24 runtime, multi-stage build, UID 1000, least-privilege database connection.</li>
+              <li><strong>algions-postgres:</strong> PostgreSQL 16 Alpine, isolated internal bridge network (172.28.0.0/16).</li>
+              <li><strong>algions-prometheus:</strong> Prometheus 3.x scraping /api/v1/metrics every 15s.</li>
+              <li><strong>algions-grafana:</strong> Visualization dashboard, restricted to localhost loopback binding.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="terminal-window">
+          <div class="term-header">
+            <div class="term-dot dot-red"></div>
+            <div class="term-dot dot-yellow"></div>
+            <div class="term-dot dot-green"></div>
+            <span style="opacity: 0.6; font-size: 11px;">bash &mdash; docker compose ps</span>
+          </div>
+          <div class="term-line"><span class="prompt">$</span> <span>docker compose ps --format "table {{.Name}}\t{{.Status}}\t{{.Ports}}"</span></div>
+          <div class="term-line"><span class="dim">NAME</span>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="dim">STATUS</span>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="dim">PORTS</span></div>
+          <div class="term-line"><span class="highlight">algions-nginx</span>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="success">Up (healthy)</span>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;0.0.0.0:80->80/tcp, 0.0.0.0:443->443/tcp</div>
+          <div class="term-line"><span class="highlight">algions-api</span>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="success">Up (healthy)</span>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;4000/tcp</div>
+          <div class="term-line"><span class="highlight">algions-postgres</span>&nbsp;&nbsp;&nbsp;&nbsp;<span class="success">Up (healthy)</span>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;5432/tcp</div>
+          <div class="term-line"><span class="highlight">algions-prometheus</span>&nbsp;&nbsp;<span class="success">Up (healthy)</span>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;9090/tcp</div>
+          <div class="term-line"><span class="highlight">algions-grafana</span>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="success">Up (healthy)</span>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;127.0.0.1:3001->3000/tcp</div>
+        </div>
+      </div>
+    </div>
+    <div class="footer-bar">
+      <div>ISOLATED NETWORK: algions-internal-bridge (172.28.0.0/16)</div>
+      <div>PERSISTENT STORAGE: postgres_data, prometheus_data, grafana_data</div>
+    </div>
+  </section>
+
+  <!-- SLIDE 3: GITHUB ACTIONS CI/CD & SECURITY -->
+  <section class="slide" id="slide-3">
+    <div>
+      <div class="header-bar">
+        <div class="brand">HEAVYWEIGHT // AUTOMATED QUALITY GATES</div>
+        <div class="badge">GITHUB ACTIONS & TRIVY CONTAINER SECURITY</div>
+      </div>
+      <h2>Automated CI/CD Verification</h2>
+      <p class="lead">Every commit is validated across 32 quality criteria before publishing multi-arch images to GitHub Container Registry.</p>
+
+      <div class="grid-3">
+        <div class="card">
+          <div class="card-title"><span>Stage 1</span><span>CODE INTEGRITY</span></div>
+          <div class="card-body">
+            <strong>TypeScript Strict Compilation:</strong><br>
+            Zero 'any' regressions, 100% type safety.<br><br>
+            <strong>Gitleaks Security Scanner:</strong><br>
+            Automated commit scanning for secrets, API tokens, and credentials.<br><br>
+            <strong>ESLint Static Analysis:</strong><br>
+            Zero lint errors across API and Web monorepo.
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>Stage 2</span><span>TEST AUTOMATION</span></div>
+          <div class="card-body">
+            <strong>Vitest Concurrency Suite:</strong><br>
+            103/103 tests passed. Race-condition validation, idempotency caching, and customer identity.<br><br>
+            <strong>Playwright Browser E2E:</strong><br>
+            8/8 end-to-end user journeys (Product Detail, Bag, Checkout, Order Tracking, Admin).
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>Stage 3</span><span>CONTAINER SECURITY</span></div>
+          <div class="card-body">
+            <strong>Trivy Vulnerability Scanner:</strong><br>
+            0 Critical or High CVEs in production container base images.<br><br>
+            <strong>GHCR Package Publishing:</strong><br>
+            Automated image tagging (latest, git sha, v1.0.x) published to ghcr.io/areeb8792/alg-ecom.
+          </div>
+        </div>
+      </div>
+
+      <div class="terminal-window" style="margin-top: 30px;">
+        <div class="term-header">
+          <div class="term-dot dot-red"></div>
+          <div class="term-dot dot-yellow"></div>
+          <div class="term-dot dot-green"></div>
+          <span style="opacity: 0.6; font-size: 11px;">github-actions &mdash; verified run 43740291309</span>
+        </div>
+        <div class="term-line"><span class="success">&check; Set up job</span> <span class="dim">&mdash; 2s</span></div>
+        <div class="term-line"><span class="success">&check; Start Isolated PostgreSQL 16 Container</span> <span class="dim">&mdash; 4s</span></div>
+        <div class="term-line"><span class="success">&check; Run Gitleaks Secret Scanner</span> <span class="dim">&mdash; 3s (0 leaks found)</span></div>
+        <div class="term-line"><span class="success">&check; Verify TypeScript Type Integrity</span> <span class="dim">&mdash; 8s (tsc clean)</span></div>
+        <div class="term-line"><span class="success">&check; Execute Automated Test Suite (Unit, Idempotency, Concurrency)</span> <span class="dim">&mdash; 103 passed (6.2s)</span></div>
+        <div class="term-line"><span class="success">&check; Execute End-to-End Browser Test Suite</span> <span class="dim">&mdash; 8 passed (28.5s)</span></div>
+        <div class="term-line"><span class="success">&check; Run Trivy Container Vulnerability Scan (API & Web)</span> <span class="dim">&mdash; 0 CVEs</span></div>
+      </div>
+    </div>
+    <div class="footer-bar">
+      <div>PIPELINE: .github/workflows/ci.yml</div>
+      <div>STATUS: 100% GREEN (32/32 GATES PASSED)</div>
+    </div>
+  </section>
+
+  <!-- SLIDE 4: LEAST-PRIVILEGE POSTGRESQL & CLOUD ARCHITECTURE -->
+  <section class="slide" id="slide-4">
+    <div>
+      <div class="header-bar">
+        <div class="brand">HEAVYWEIGHT // DATABASE SECURITY & CLOUD</div>
+        <div class="badge">NEON POSTGRESQL 16 & HYBRID CLOUD</div>
+      </div>
+      <h2>Least-Privilege Database & Hybrid Cloud</h2>
+      <p class="lead">Zero-trust role separation preventing privilege escalation, coupled with cloud deployments on Neon, Render, and Vercel.</p>
+
+      <div class="grid-3">
+        <div class="card">
+          <div class="card-title"><span>Role 1</span><span>algions_admin</span></div>
+          <div class="card-body">
+            <strong>DDL & Migration Authority:</strong><br>
+            Owns all tables and sequences in schema public. Sole role permitted to execute ALTER TABLE, ADD COLUMN, or schema migrations.
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>Role 2</span><span>algions_app</span></div>
+          <div class="card-body">
+            <strong>Runtime Application DML:</strong><br>
+            Granted SELECT, INSERT, UPDATE, DELETE on domain tables.<br>
+            <span style="color: var(--red); font-weight: 700;">Strict Append-Only:</span> audit_events allows INSERT/SELECT only. UPDATE, DELETE, and TRUNCATE are explicitly revoked.
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>Role 3</span><span>algions_backup</span></div>
+          <div class="card-body">
+            <strong>Read-Only Disaster Recovery:</strong><br>
+            SELECT-only privileges across all tables and sequences for non-blocking pg_dump archival operations.
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2" style="margin-top: 24px;">
+        <div class="card">
+          <div class="card-title"><span>Public Cloud Stack</span><span>ARCHITECTURE</span></div>
+          <div class="card-body">
+            <p><strong>Frontend (Vercel):</strong> React Vite bundle served over global edge CDN. External rewrites forward <code>/api/v1/:path*</code> to Render, preserving same-origin cookie semantics.</p><br>
+            <p><strong>Backend API (Render):</strong> Node.js container in Singapore (ap-southeast-1), health checks on <code>/api/v1/health/ready</code>, automated scaling.</p><br>
+            <p><strong>Database (Neon):</strong> Serverless PostgreSQL 16 in Singapore with connection pooling and automated SSL encryption.</p>
+          </div>
+        </div>
+
+        <div class="terminal-window">
+          <div class="term-header">
+            <div class="term-dot dot-red"></div>
+            <div class="term-dot dot-yellow"></div>
+            <div class="term-dot dot-green"></div>
+            <span style="opacity: 0.6; font-size: 11px;">curl &mdash; /api/v1/health/ready</span>
+          </div>
+          <div class="term-line"><span class="prompt">$</span> <span>curl -k -s https://localhost/api/v1/health/ready | jq .</span></div>
+          <div class="term-line">{</div>
+          <div class="term-line">&nbsp;&nbsp;<span class="highlight">"status"</span>: <span class="success">"ok"</span>,</div>
+          <div class="term-line">&nbsp;&nbsp;<span class="highlight">"service"</span>: <span class="dim">"algions-product-order-api"</span>,</div>
+          <div class="term-line">&nbsp;&nbsp;<span class="highlight">"checks"</span>: {</div>
+          <div class="term-line">&nbsp;&nbsp;&nbsp;&nbsp;<span class="highlight">"database"</span>: {</div>
+          <div class="term-line">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="highlight">"status"</span>: <span class="success">"healthy"</span>,</div>
+          <div class="term-line">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="highlight">"responseTimeMs"</span>: <span class="success">1</span>,</div>
+          <div class="term-line">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="highlight">"user"</span>: <span class="warning">"algions_app"</span></div>
+          <div class="term-line">&nbsp;&nbsp;&nbsp;&nbsp;}</div>
+          <div class="term-line">&nbsp;&nbsp;}</div>
+          <div class="term-line">}</div>
+        </div>
+      </div>
+    </div>
+    <div class="footer-bar">
+      <div>NEON CLUSTER: Singapore (ap-southeast-1)</div>
+      <div>DATABASE POOLER: ep-rough-cake-azom3xrh-pooler</div>
+    </div>
+  </section>
+
+</body>
+</html>

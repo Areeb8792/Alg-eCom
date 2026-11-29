@@ -1,0 +1,125 @@
+---
+# ==============================================================================
+# Role: tls — Publicly Trusted Let's Encrypt IP Certificate & Automated Renewal
+# Provisions short-lived (6-day) IP certificate for 54.251.185.17 with Certbot 5.x
+# ==============================================================================
+
+- name: Ensure Python 3.12 is installed for modern Certbot 5.x
+  ansible.builtin.dnf:
+    name:
+      - python3.12
+      - python3.12-pip
+    state: present
+
+- name: Create dedicated virtualenv for Certbot
+  ansible.builtin.command:
+    cmd: python3.12 -m venv /opt/certbot
+    creates: /opt/certbot/bin/pip
+
+- name: Ensure Certbot 5.x is installed in virtualenv
+  ansible.builtin.pip:
+    name: "certbot>=5.4.0"
+    virtualenv: /opt/certbot
+    state: present
+
+- name: Ensure TLS certificates directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0750'
+  loop:
+    - "{{ app_dir }}/infra/nginx/ssl/live"
+    - "{{ app_dir }}/scripts"
+    - "{{ certbot_webroot | default('/var/lib/docker/volumes/algions_certbot_www/_data') }}"
+
+- name: Check if Let's Encrypt certificate exists
+  ansible.builtin.stat:
+    path: "/etc/letsencrypt/live/{{ elastic_ip | default('54.251.185.17') }}/fullchain.pem"
+  register: le_cert_stat
+
+- name: Check if bootstrap TLS certificate exists in Nginx live directory
+  ansible.builtin.stat:
+    path: "{{ app_dir }}/infra/nginx/ssl/live/fullchain.pem"
+  register: nginx_cert_stat
+
+- name: Generate bootstrap fallback certificate if no certificates exist
+  ansible.builtin.command: >
+    openssl req -x509 -nodes -days 365 -newkey rsa:2048
+    -keyout {{ app_dir }}/infra/nginx/ssl/live/privkey.pem
+    -out {{ app_dir }}/infra/nginx/ssl/live/fullchain.pem
+    -subj "/C=US/ST=State/L=City/O=HEAVYWEIGHT/OU=DevOps/CN={{ elastic_ip | default('54.251.185.17') }}"
+  when: not le_cert_stat.stat.exists and not nginx_cert_stat.stat.exists
+
+- name: Request Let's Encrypt short-lived IP certificate via HTTP-01
+  ansible.builtin.command: >
+    /opt/certbot/bin/certbot certonly
+    --webroot -w {{ certbot_webroot | default('/var/lib/docker/volumes/algions_certbot_www/_data') }}
+    --ip-address {{ elastic_ip | default('54.251.185.17') }}
+    --preferred-profile shortlived
+    --non-interactive
+    --agree-tos
+    -m {{ certbot_email | default('admin@algions.com') }}
+    --cert-name {{ elastic_ip | default('54.251.185.17') }}
+  when: not le_cert_stat.stat.exists
+
+- name: Copy active Let's Encrypt fullchain to Nginx live SSL directory
+  ansible.builtin.copy:
+    src: "/etc/letsencrypt/live/{{ elastic_ip | default('54.251.185.17') }}/fullchain.pem"
+    dest: "{{ app_dir }}/infra/nginx/ssl/live/fullchain.pem"
+    remote_src: true
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0644'
+
+- name: Copy active Let's Encrypt private key to Nginx live SSL directory
+  ansible.builtin.copy:
+    src: "/etc/letsencrypt/live/{{ elastic_ip | default('54.251.185.17') }}/privkey.pem"
+    dest: "{{ app_dir }}/infra/nginx/ssl/live/privkey.pem"
+    remote_src: true
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0600'
+
+- name: Deploy automated certificate renewal deploy hook script
+  ansible.builtin.template:
+    src: cert-deploy-hook.sh.j2
+    dest: "{{ app_dir }}/scripts/cert-deploy-hook.sh"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0750'
+
+- name: Deploy automated certificate renewal runner script
+  ansible.builtin.template:
+    src: renew-cert.sh.j2
+    dest: "{{ app_dir }}/scripts/renew-cert.sh"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0750'
+
+- name: Deploy systemd certificate renewal service unit
+  ansible.builtin.template:
+    src: algions-cert-renewal.service.j2
+    dest: /etc/systemd/system/algions-cert-renewal.service
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Deploy systemd certificate renewal timer unit
+  ansible.builtin.template:
+    src: algions-cert-renewal.timer.j2
+    dest: /etc/systemd/system/algions-cert-renewal.timer
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Reload systemd daemon
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Enable and start automated certificate renewal timer
+  ansible.builtin.systemd:
+    name: algions-cert-renewal.timer
+    enabled: true
+    state: started

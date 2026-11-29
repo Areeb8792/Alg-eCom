@@ -1,0 +1,111 @@
+---
+# ==============================================================================
+# Algions Platform — Emergency Application Rollback Playbook
+# Restores the previous known-good container release from deployment history.
+# ==============================================================================
+- name: Rollback Algions E-Commerce Application
+  hosts: all
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Check if previous release metadata exists
+      ansible.builtin.stat:
+        path: "{{ app_dir }}/releases/previous.json"
+      register: prev_release_stat
+
+    - name: Load previous release metadata from JSON
+      ansible.builtin.slurp:
+        src: "{{ app_dir }}/releases/previous.json"
+      register: prev_release_content
+      when: prev_release_stat.stat.exists
+
+    - name: Parse previous release fact from previous.json
+      ansible.builtin.set_fact:
+        previous_release: "{{ prev_release_content.content | b64decode | from_json }}"
+      when: prev_release_stat.stat.exists
+
+    - name: Verify deployment history file exists if previous.json absent
+      ansible.builtin.stat:
+        path: "{{ app_dir }}/.deployment_history.json"
+      register: history_stat
+      when: not prev_release_stat.stat.exists
+
+    - name: Fail if no deployment history or previous release is present to rollback
+      ansible.builtin.fail:
+        msg: "Cannot rollback: Neither {{ app_dir }}/releases/previous.json nor {{ app_dir }}/.deployment_history.json exists."
+      when: not prev_release_stat.stat.exists and not history_stat.stat.exists
+
+    - name: Read deployment history records
+      ansible.builtin.command:
+        cmd: "tail -n 2 {{ app_dir }}/.deployment_history.json"
+      register: last_two_deployments
+      changed_when: false
+      when: not prev_release_stat.stat.exists
+
+    - name: Parse previous successful release from history file
+      ansible.builtin.set_fact:
+        previous_release: "{{ (last_two_deployments.stdout_lines | first) | from_json }}"
+      when: not prev_release_stat.stat.exists and last_two_deployments.stdout_lines | length >= 2
+
+    - name: Fail if insufficient deployment history entries
+      ansible.builtin.fail:
+        msg: "Only 1 deployment record exists. No prior known-good version available."
+      when: previous_release is not defined
+
+    - name: Assert previous release contains validated immutable GHCR image digests
+      ansible.builtin.assert:
+        that:
+          - previous_release.api_image is match('^ghcr\.io/areeb8792/alg-ecom/api@sha256:[a-f0-9]{64}$')
+          - previous_release.web_image is match('^ghcr\.io/areeb8792/alg-ecom/web@sha256:[a-f0-9]{64}$')
+        fail_msg: "Rollback aborted: Previous release contains invalid or non-digest image reference!"
+
+    - name: Rollback containers to previous release
+      ansible.builtin.command:
+        cmd: "docker compose -f docker-compose.aws.yml up -d --remove-orphans api nginx prometheus grafana"
+        chdir: "{{ app_dir }}"
+      environment:
+        API_IMAGE: "{{ previous_release.api_image }}"
+        WEB_IMAGE: "{{ previous_release.web_image }}"
+      register: rollback_result
+      changed_when: true
+
+    - name: Poll application readiness after rollback
+      ansible.builtin.uri:
+        url: "https://localhost/api/v1/health/ready"
+        validate_certs: false
+        status_code: 200
+      register: rollback_health
+      until: rollback_health.status == 200
+      retries: 20
+      delay: 3
+
+    - name: Restore current release metadata to previous known-good
+      ansible.builtin.copy:
+        content: "{{ previous_release | to_nice_json }}"
+        dest: "{{ app_dir }}/releases/current.json"
+        owner: "{{ app_user }}"
+        group: "{{ app_group }}"
+        mode: '0644'
+
+    - name: Persist rolled back images into .env for reboot recovery
+      ansible.builtin.lineinfile:
+        path: "{{ app_dir }}/.env"
+        regexp: "^{{ item.key }}="
+        line: '{{ item.key }}="{{ item.value }}"'
+        owner: "{{ app_user }}"
+        group: "{{ app_group }}"
+        mode: '0600'
+      loop:
+        - { key: 'API_IMAGE', value: '{{ previous_release.api_image }}' }
+        - { key: 'WEB_IMAGE', value: '{{ previous_release.web_image }}' }
+
+    - name: Record rollback in deployment history ledger
+      ansible.builtin.lineinfile:
+        path: "{{ app_dir }}/.deployment_history.json"
+        create: true
+        mode: '0644'
+        owner: "{{ app_user }}"
+        group: "{{ app_group }}"
+        line: >-
+          {"timestamp": "{{ ansible_date_time.iso8601 }}", "status": "ROLLBACK_RESTORED", "restored_api_image": "{{ previous_release.api_image }}", "restored_web_image": "{{ previous_release.web_image }}"}

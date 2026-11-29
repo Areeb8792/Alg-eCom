@@ -1,0 +1,34 @@
+---
+# ==============================================================================
+# Algions Platform — Disaster Recovery Database Restore Playbook
+# Restores a verified backup file into PostgreSQL. Requires explicit confirmation.
+# ==============================================================================
+- name: Restore PostgreSQL Database from Backup
+  hosts: all
+  become: true
+  gather_facts: false
+
+  vars_prompt:
+    - name: backup_archive_path
+      prompt: "Enter the full path to the backup dump file on the host"
+      private: false
+    - name: restore_confirmation
+      prompt: "Type 'CONFIRM' to execute destructive database restoration"
+      private: false
+
+  tasks:
+    - name: Abort restoration if not explicitly confirmed
+      ansible.builtin.fail:
+        msg: "Restoration aborted. You must type 'CONFIRM' to proceed."
+      when: restore_confirmation != "CONFIRM"
+
+    - name: Execute database restore script with verification
+      ansible.builtin.command:
+        cmd: "/bin/bash {{ app_dir }}/scripts/restore-db.sh '{{ backup_archive_path }}' --confirm"
+        chdir: "{{ app_dir }}"
+      register: restore_output
+      changed_when: true
+
+    - name: Display restore execution summary
+      ansible.builtin.debug:
+        var: restore_output.stdout_lines

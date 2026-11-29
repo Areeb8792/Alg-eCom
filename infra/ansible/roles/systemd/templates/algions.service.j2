@@ -1,0 +1,17 @@
+[Unit]
+Description=Algions E-Commerce Docker Compose Application Stack
+Requires=docker.service
+After=docker.service network-online.target local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User={{ app_user }}
+Group={{ app_group }}
+WorkingDirectory={{ app_dir }}
+ExecStart=/usr/local/lib/docker/cli-plugins/docker-compose -f docker-compose.aws.yml up -d --remove-orphans
+ExecStop=/usr/local/lib/docker/cli-plugins/docker-compose -f docker-compose.aws.yml down
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

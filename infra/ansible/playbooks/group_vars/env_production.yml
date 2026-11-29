@@ -1,0 +1,19 @@
+# ==============================================================================
+# Algions Platform — Ansible Production Group Variables
+# ==============================================================================
+
+app_environment: production
+aws_region: ap-southeast-1
+
+# Secrets Manager Container Name (Matches Terraform secrets.tf)
+secrets_manager_secret_name: "algions-ecommerce/production/credentials"
+
+# Backup Configuration
+backup_retention_days: 30
+backup_schedule: "0 3 * * *" # Daily at 03:00 UTC
+
+# Immutable Release Image Digests (Pinned to verified production build digests)
+release_api_image: "ghcr.io/areeb8792/alg-ecom/api@sha256:8db7dd9a2fefa799b0caf11d4c2e88e56d9950d0efa06a98e5b3d3affd6c0d4e"
+release_web_image: "ghcr.io/areeb8792/alg-ecom/web@sha256:5584f093c296860a7a93956ef87bf9a2601ac16bec656de1ae165122670e9bde"
+release_commit_sha: "ed9ae7e26a27e7f6ea492215b22f0868846fdf81"
+release_version: "v1.0.3"

@@ -1,0 +1,234 @@
+# ==============================================================================
+# Algions Platform — AWS EC2 Production Docker Compose Architecture
+# Target: Single-instance, persistent EBS database storage, immutable GHCR images,
+# least-privilege role separation, bounded container logging, and zero public ports
+# except Nginx HTTP(80) / HTTPS(443).
+# ==============================================================================
+name: algions-production
+
+services:
+  # 1. Primary Relational Database (Optional isolated / local DB; production uses Neon)
+  postgres:
+    image: postgres:16-alpine
+    container_name: algions-postgres
+    restart: unless-stopped
+    profiles:
+      - local-db
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-algions_db}
+      POSTGRES_USER: ${POSTGRES_USER:-algions_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be configured}
+    volumes:
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - internal_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-algions_admin} -d ${POSTGRES_DB:-algions_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1024M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+  # 2. Database Migration Runner (One-Shot Container using DDL Role)
+  migration:
+    image: ${API_IMAGE:-ghcr.io/areeb8792/alg-ecom/api:latest}
+    restart: "no"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_MIGRATION_URL:-${DATABASE_URL:?DATABASE_URL must be configured}}
+      DB_SSL: ${DB_SSL:-true}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be configured}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    command: ["node", "dist/database/migrate.js"]
+    networks:
+      - internal_network
+    profiles:
+      - migration
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "2"
+
+  # 3. Application API Service (Express + Node.js 24 LTS, Least-Privilege algions_app Role)
+  api:
+    image: ${API_IMAGE:-ghcr.io/areeb8792/alg-ecom/api:latest}
+    container_name: algions-api
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: "--max-old-space-size=384"
+      HOST: 0.0.0.0
+      PORT: 4000
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be configured}
+      DB_POOL_MIN: ${DB_POOL_MIN:-2}
+      DB_POOL_MAX: ${DB_POOL_MAX:-8}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be configured}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin@algions.com}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD must be configured}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:-}
+      DB_SSL: ${DB_SSL:-true}
+      CORS_ORIGIN: ${CORS_ORIGIN:-https://localhost,http://localhost}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      STORE_CURRENCY: ${STORE_CURRENCY:-INR}
+      STORE_COUNTRY: ${STORE_COUNTRY:-IN}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-HEAVYWEIGHT Protocol <noreply@algions.com>}
+    networks:
+      - internal_network
+    healthcheck:
+      test: ["CMD", "node", "-e", "const http = require('http'); http.get('http://localhost:4000/api/v1/health/live', (r) => process.exit(r.statusCode === 200 ? 0 : 1));"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.8'
+          memory: 450M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "2"
+
+  # 4. Web Frontend & Edge Reverse Proxy (Nginx 1.25 + React SPA)
+  nginx:
+    image: ${WEB_IMAGE:-ghcr.io/areeb8792/alg-ecom/web:latest}
+    container_name: algions-nginx
+    restart: unless-stopped
+    environment:
+      SERVER_NAME: ${SERVER_NAME:-localhost}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./infra/nginx/templates:/etc/nginx/templates:ro
+      # Mounted writable (:rw) to resolve entrypoint template substitution conflict:
+      - ./infra/nginx/default.conf:/etc/nginx/conf.d/default.conf:rw
+      - ./infra/nginx/ssl:/etc/nginx/ssl
+      - certbot_conf:/etc/letsencrypt
+      - certbot_www:/var/www/certbot
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - internal_network
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider --no-check-certificate https://localhost/api/v1/health/live || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 150M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "2"
+
+  # 5. Application Telemetry Scraper (Prometheus 3.x)
+  prometheus:
+    image: prom/prometheus:v3.13.5
+    container_name: algions-prometheus
+    restart: unless-stopped
+    user: "nobody"
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=7d'
+      - '--storage.tsdb.max-block-duration=2h'
+      - '--storage.tsdb.min-block-duration=2h'
+      - '--web.enable-lifecycle'
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    networks:
+      - internal_network
+    depends_on:
+      api:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '0.3'
+          memory: 192M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "2"
+
+  # 6. Observability Dashboards (Grafana 13.x, Loopback Only — Accessible via SSM Port-Forwarding)
+  grafana:
+    image: grafana/grafana:13.3.0
+    container_name: algions-grafana
+    restart: unless-stopped
+    ports:
+      # Bound exclusively to localhost loopback — NEVER exposed to public internet
+      - "127.0.0.1:3001:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-GrafanaSecureAdmin2026!}
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    networks:
+      - internal_network
+    depends_on:
+      - prometheus
+    deploy:
+      resources:
+        limits:
+          cpus: '0.3'
+          memory: 150M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "2"
+
+networks:
+  internal_network:
+    name: algions-internal-bridge
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+
+volumes:
+  prometheus_data:
+    name: algions_prometheus_data
+  grafana_data:
+    name: algions_grafana_data
+  certbot_conf:
+    name: algions_certbot_conf
+  certbot_www:
+    name: algions_certbot_www

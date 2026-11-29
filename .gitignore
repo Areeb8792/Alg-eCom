@@ -51,6 +51,7 @@ Thumbs.db
 tmp/
 temp/
 scratch/
+demo/recordings/
 
 # Terraform
 *.tfstate

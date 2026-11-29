@@ -1,0 +1,195 @@
+---
+# ==============================================================================
+# Role: app_deploy — Application Delivery, Migrations & Health Verification
+# Deploys immutable release images, runs database migrations, and verifies readiness.
+# ==============================================================================
+
+- name: Enforce digest-only approved GHCR image references for production deployment
+  ansible.builtin.assert:
+    that:
+      - release_api_image is defined
+      - release_api_image is match('^ghcr\.io/areeb8792/alg-ecom/api@sha256:[a-f0-9]{64}$')
+      - release_web_image is defined
+      - release_web_image is match('^ghcr\.io/areeb8792/alg-ecom/web@sha256:[a-f0-9]{64}$')
+      - release_commit_sha is defined
+      - release_commit_sha is match('^[a-f0-9]{7,40}$')
+    fail_msg: >-
+      Production deployment rejected: Every API and frontend image reference MUST match an approved GHCR
+      repository followed by @sha256: and a 64-character hexadecimal digest. Mutable tags, latest, version tags,
+      and commit tags are strictly forbidden as direct deployment references.
+
+- name: Acquire host-level deployment lock
+  ansible.builtin.copy:
+    content: "locked_at={{ ansible_date_time.iso8601 }} pid=ansible"
+    dest: /tmp/algions-deploy.lock
+    force: true
+    mode: '0644'
+
+- name: Copy production Docker Compose configuration
+  ansible.builtin.copy:
+    src: ../../../../../docker-compose.aws.yml
+    dest: "{{ app_dir }}/docker-compose.aws.yml"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0644'
+
+- name: Copy Nginx configuration directory
+  ansible.builtin.copy:
+    src: ../../../../../infra/nginx/
+    dest: "{{ app_dir }}/infra/nginx/"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0755'
+
+- name: Copy Prometheus configuration directory
+  ansible.builtin.copy:
+    src: ../../../../../infra/prometheus/
+    dest: "{{ app_dir }}/infra/prometheus/"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0755'
+
+- name: Copy Grafana configuration directory
+  ansible.builtin.copy:
+    src: ../../../../../infra/grafana/
+    dest: "{{ app_dir }}/infra/grafana/"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0755'
+
+- name: Copy application scripts directory
+  ansible.builtin.copy:
+    src: ../../../../../scripts/
+    dest: "{{ app_dir }}/scripts/"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0755'
+
+- name: Check if current release metadata exists on host
+  ansible.builtin.stat:
+    path: "{{ app_dir }}/releases/current.json"
+  register: current_release_stat
+
+- name: Rotate current release metadata to previous known-good release
+  ansible.builtin.copy:
+    src: "{{ app_dir }}/releases/current.json"
+    dest: "{{ app_dir }}/releases/previous.json"
+    remote_src: true
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0644'
+  when: current_release_stat.stat.exists
+
+- name: Deploy release manifest to host
+  ansible.builtin.copy:
+    src: ../../../../../releases/manifest.json
+    dest: "{{ app_dir }}/releases/manifest-{{ release_version | default('v1.0.3') }}.json"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0644'
+
+- name: Record current release manifest metadata
+  ansible.builtin.copy:
+    content: >-
+      {"release_version": "{{ release_version | default('v1.0.3') }}", "commit_sha": "{{ release_commit_sha }}", "api_image": "{{ release_api_image }}", "web_image": "{{ release_web_image }}", "deployed_at": "{{ ansible_date_time.iso8601 }}"}
+    dest: "{{ app_dir }}/releases/current.json"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0644'
+
+- name: Persist immutable release images into .env for systemd reboot recovery
+  ansible.builtin.lineinfile:
+    path: "{{ app_dir }}/.env"
+    regexp: "^{{ item.key }}="
+    line: '{{ item.key }}="{{ item.value }}"'
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0600'
+  loop:
+    - { key: 'API_IMAGE', value: '{{ release_api_image }}' }
+    - { key: 'WEB_IMAGE', value: '{{ release_web_image }}' }
+
+- name: Pre-pull postgres:18-alpine for backup utility
+  ansible.builtin.command:
+    cmd: "docker pull postgres:18-alpine"
+  changed_when: false
+
+- name: Pull container images defined in release manifest
+  ansible.builtin.command:
+    cmd: "docker compose -f docker-compose.aws.yml pull"
+    chdir: "{{ app_dir }}"
+  environment:
+    API_IMAGE: "{{ release_api_image }}"
+    WEB_IMAGE: "{{ release_web_image }}"
+  register: pull_result
+  changed_when: "'Downloaded' in pull_result.stdout or 'Pulling' in pull_result.stdout"
+
+- name: Ensure PostgreSQL service is healthy before migrations
+  ansible.builtin.command:
+    cmd: "docker compose -f docker-compose.aws.yml up -d postgres"
+    chdir: "{{ app_dir }}"
+  changed_when: false
+  when: not (use_external_database | default(false) | bool)
+
+- name: Wait for PostgreSQL container health check
+  ansible.builtin.command:
+    cmd: "docker inspect --format='{{ '{{' }}.State.Health.Status{{ '}}' }}' algions-postgres"
+  register: postgres_health
+  until: postgres_health.stdout == "healthy"
+  retries: 20
+  delay: 3
+  changed_when: false
+  when: not (use_external_database | default(false) | bool)
+
+- name: Create pre-migration database safety snapshot
+  ansible.builtin.command:
+    cmd: "/bin/bash {{ app_dir }}/scripts/backup-db.sh"
+    chdir: "{{ app_dir }}"
+  register: backup_output
+  changed_when: true
+  failed_when: backup_output.rc != 0
+
+- name: Execute database schema migrations via one-shot migration runner
+  ansible.builtin.command:
+    cmd: "docker compose -f docker-compose.aws.yml run --rm migration"
+    chdir: "{{ app_dir }}"
+  environment:
+    API_IMAGE: "{{ release_api_image }}"
+  register: migration_output
+  changed_when: true
+  failed_when: migration_output.rc != 0
+
+- name: Launch or update application containers
+  ansible.builtin.command:
+    cmd: "docker compose -f docker-compose.aws.yml up -d --remove-orphans api nginx prometheus grafana"
+    chdir: "{{ app_dir }}"
+  environment:
+    API_IMAGE: "{{ release_api_image }}"
+    WEB_IMAGE: "{{ release_web_image }}"
+  register: compose_up_result
+  changed_when: true
+
+- name: Poll application readiness endpoint (/api/v1/health/ready)
+  ansible.builtin.uri:
+    url: "https://localhost/api/v1/health/ready"
+    validate_certs: false
+    status_code: 200
+  register: health_probe
+  until: health_probe.status == 200
+  retries: 25
+  delay: 3
+
+- name: Record successful release in deployment history ledger
+  ansible.builtin.lineinfile:
+    path: "{{ app_dir }}/.deployment_history.json"
+    create: true
+    mode: '0644'
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    line: >-
+      {"timestamp": "{{ ansible_date_time.iso8601 }}", "status": "SUCCESS", "commit_sha": "{{ release_commit_sha }}", "api_image": "{{ release_api_image }}", "web_image": "{{ release_web_image }}"}
+
+- name: Release host-level deployment lock
+  ansible.builtin.file:
+    path: /tmp/algions-deploy.lock
+    state: absent
