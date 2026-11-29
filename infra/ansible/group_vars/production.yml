@@ -3,6 +3,7 @@
 # ==============================================================================
 
 app_environment: production
+aws_region: ap-southeast-1
 
 # Secrets Manager Container Name (Matches Terraform secrets.tf)
 secrets_manager_secret_name: "algions-ecommerce/production/credentials"

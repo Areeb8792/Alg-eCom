@@ -3,9 +3,9 @@
 # ==============================================================================
 
 variable "aws_region" {
-  description = "Target AWS region for infrastructure deployment"
+  description = "Target AWS region for infrastructure deployment (co-located with Neon Singapore)"
   type        = string
-  default     = "us-east-1"
+  default     = "ap-southeast-1"
 }
 
 variable "environment" {
@@ -21,9 +21,9 @@ variable "app_name" {
 }
 
 variable "instance_type" {
-  description = "EC2 compute instance type (defaults to cost-effective t3.medium)"
+  description = "EC2 compute instance type (defaults to cost-effective t3.small, 2 vCPUs, 2 GiB RAM)"
   type        = string
-  default     = "t3.medium"
+  default     = "t3.small"
 }
 
 variable "vpc_cidr" {
@@ -50,11 +50,6 @@ variable "root_volume_size" {
   default     = 30
 }
 
-variable "db_volume_size" {
-  description = "Persistent gp3 EBS volume size in gigabytes for PostgreSQL storage"
-  type        = number
-  default     = 20
-}
 
 variable "backup_retention_days" {
   description = "Number of days before expiring PostgreSQL backups in S3"

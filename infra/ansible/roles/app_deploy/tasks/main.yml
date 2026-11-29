@@ -8,7 +8,7 @@
   ansible.builtin.copy:
     content: "locked_at={{ ansible_date_time.iso8601 }} pid=ansible"
     dest: /tmp/algions-deploy.lock
-    force: false
+    force: true
     mode: '0644'
 
 - name: Copy production Docker Compose configuration
@@ -43,6 +43,19 @@
     group: "{{ app_group }}"
     mode: '0755'
 
+- name: Copy application scripts directory
+  ansible.builtin.copy:
+    src: ../../../../../scripts/
+    dest: "{{ app_dir }}/scripts/"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0755'
+
+- name: Pre-pull postgres:18-alpine for backup utility
+  ansible.builtin.command:
+    cmd: "docker pull postgres:18-alpine"
+  changed_when: false
+
 - name: Pull container images defined in release manifest
   ansible.builtin.command:
     cmd: "docker compose -f docker-compose.aws.yml pull"
@@ -58,6 +71,7 @@
     cmd: "docker compose -f docker-compose.aws.yml up -d postgres"
     chdir: "{{ app_dir }}"
   changed_when: false
+  when: not (use_external_database | default(false) | bool)
 
 - name: Wait for PostgreSQL container health check
   ansible.builtin.command:
@@ -67,6 +81,7 @@
   retries: 20
   delay: 3
   changed_when: false
+  when: not (use_external_database | default(false) | bool)
 
 - name: Create pre-migration database safety snapshot
   ansible.builtin.command:

@@ -11,6 +11,7 @@
     owner: 999
     group: 999
     mode: '0700'
+  when: not (use_external_database | default(false) | bool)
 
 # On Amazon Linux 2023, attached EBS volumes (/dev/sdf) appear as NVMe block devices.
 # We resolve the actual NVMe device symlink or scan nvme list.
@@ -34,17 +35,22 @@
     echo "$DEV"
   register: ebs_device_discovery
   changed_when: false
+  when: not (use_external_database | default(false) | bool)
 
 - name: Set resolved storage device variable
   ansible.builtin.set_fact:
-    target_ebs_device: "{{ ebs_device_discovery.stdout | trim }}"
+    target_ebs_device: "{{ ebs_device_discovery.stdout | default('') | trim }}"
+  when: not (use_external_database | default(false) | bool)
 
 - name: Format persistent EBS volume with ext4 if not already formatted
   community.general.filesystem:
     fstype: ext4
     dev: "{{ target_ebs_device }}"
     state: present
-  when: target_ebs_device != "" and target_ebs_device != "/dev/nvme0n1"
+  when:
+    - not (use_external_database | default(false) | bool)
+    - target_ebs_device != ""
+    - target_ebs_device != "/dev/nvme0n1"
 
 - name: Mount persistent EBS volume at postgres data directory
   ansible.posix.mount:
@@ -53,7 +59,10 @@
     fstype: ext4
     opts: "defaults,noatime,nofail"
     state: mounted
-  when: target_ebs_device != "" and target_ebs_device != "/dev/nvme0n1"
+  when:
+    - not (use_external_database | default(false) | bool)
+    - target_ebs_device != ""
+    - target_ebs_device != "/dev/nvme0n1"
 
 - name: Enforce strict PostgreSQL UID/GID ownership on persistent directory
   ansible.builtin.file:

@@ -22,11 +22,16 @@ resource "aws_internet_gateway" "gw" {
   }
 }
 
-# Public Subnet in Availability Zone A
+# Dynamic Availability Zones in the Target Region
+data "aws_availability_zones" "available" {
+  state = "available"
+}
+
+# Public Subnet in Primary Availability Zone
 resource "aws_subnet" "public" {
   vpc_id                  = aws_vpc.main.id
   cidr_block              = var.public_subnet_cidr
-  availability_zone       = "${var.aws_region}a"
+  availability_zone       = data.aws_availability_zones.available.names[0]
   map_public_ip_on_launch = true
 
   tags = {

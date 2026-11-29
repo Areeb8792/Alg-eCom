@@ -44,10 +44,37 @@ fi
 
 echo "[1/5] Executing pg_dump in compressed custom archive format (-Fc) as role '${DB_BACKUP_USER}'..."
 
-if ${DOCKER_BIN} compose -f "${ROOT_DIR}/${COMPOSE_FILE}" ps -q postgres &>/dev/null; then
-    ${DOCKER_BIN} compose -f "${ROOT_DIR}/${COMPOSE_FILE}" exec -T -e PGPASSWORD="${DB_BACKUP_PASSWORD}" postgres pg_dump -U "${DB_BACKUP_USER}" -d "${DB_NAME}" -Fc > "${BACKUP_FILE}"
+if [[ -n "${DATABASE_BACKUP_URL:-}" ]]; then
+    echo "Connecting to configured DATABASE_BACKUP_URL (Neon direct)..."
+    BACKUP_CONN_URL="${DATABASE_BACKUP_URL}"
+    if command -v "${DOCKER_BIN}" &>/dev/null; then
+        "${DOCKER_BIN}" run --rm -v "${BACKUP_DIR}:/backups" postgres:18-alpine pg_dump "${BACKUP_CONN_URL}" -Fc -f "/backups/$(basename "${BACKUP_FILE}")"
+    elif command -v pg_dump &>/dev/null; then
+        pg_dump "${BACKUP_CONN_URL}" -Fc -f "${BACKUP_FILE}"
+    else
+        echo "❌ Error: Neither Docker nor 'pg_dump' found to execute backup."
+        exit 1
+    fi
+elif [[ -n "${DATABASE_URL:-}" ]]; then
+    echo "Connecting to configured DATABASE_URL (Neon/external)..."
+    BACKUP_CONN_URL="${DATABASE_URL}"
+    # Remove -pooler because pg_dump does not support PgBouncer transaction pooling
+    BACKUP_CONN_URL="${BACKUP_CONN_URL//-pooler./.}"
+    if [[ -n "${DB_BACKUP_USER:-}" && -n "${DB_BACKUP_PASSWORD:-}" ]]; then
+        BACKUP_CONN_URL=$(echo "${BACKUP_CONN_URL}" | sed -E "s|://[^:]+:[^@]+@|://${DB_BACKUP_USER}:${DB_BACKUP_PASSWORD}@|")
+    fi
+    if command -v "${DOCKER_BIN}" &>/dev/null; then
+        "${DOCKER_BIN}" run --rm -v "${BACKUP_DIR}:/backups" postgres:18-alpine pg_dump "${BACKUP_CONN_URL}" -Fc -f "/backups/$(basename "${BACKUP_FILE}")"
+    elif command -v pg_dump &>/dev/null; then
+        pg_dump "${BACKUP_CONN_URL}" -Fc -f "${BACKUP_FILE}"
+    else
+        echo "❌ Error: Neither Docker nor 'pg_dump' found to execute backup."
+        exit 1
+    fi
+elif ${DOCKER_BIN} compose -f "${ROOT_DIR}/${COMPOSE_FILE}" ps -q postgres &>/dev/null; then
+    ${DOCKER_BIN} compose -f "${ROOT_DIR}/${COMPOSE_FILE}" exec -T -e PGPASSWORD="${DB_BACKUP_PASSWORD:-}" postgres pg_dump -U "${DB_BACKUP_USER}" -d "${DB_NAME}" -Fc > "${BACKUP_FILE}"
 elif command -v pg_dump &>/dev/null; then
-    PGPASSWORD="${DB_BACKUP_PASSWORD}" pg_dump -U "${DB_BACKUP_USER}" -d "${DB_NAME}" -Fc -f "${BACKUP_FILE}"
+    PGPASSWORD="${DB_BACKUP_PASSWORD:-}" pg_dump -U "${DB_BACKUP_USER}" -d "${DB_NAME}" -Fc -f "${BACKUP_FILE}"
 else
     echo "❌ Error: Neither active PostgreSQL container nor host 'pg_dump' utility found."
     exit 1

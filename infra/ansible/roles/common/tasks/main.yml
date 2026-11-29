@@ -10,7 +10,6 @@
 - name: Install essential system packages
   ansible.builtin.dnf:
     name:
-      - curl
       - git
       - openssl
       - ca-certificates
@@ -61,3 +60,46 @@
     - "{{ app_dir }}/infra/nginx/conf.d"
     - "{{ app_dir }}/infra/nginx/templates"
     - "{{ app_dir }}/infra/postgres/init"
+
+- name: Check if swapfile exists
+  ansible.builtin.stat:
+    path: /swapfile
+  register: swapfile_stat
+
+- name: Create 2GB swapfile for memory safety under peak bursts
+  ansible.builtin.command:
+    cmd: "dd if=/dev/zero of=/swapfile bs=1M count=2048"
+  when: not swapfile_stat.stat.exists
+
+- name: Set permissions on swapfile
+  ansible.builtin.file:
+    path: /swapfile
+    owner: root
+    group: root
+    mode: '0600'
+  when: not swapfile_stat.stat.exists
+
+- name: Format swapfile
+  ansible.builtin.command:
+    cmd: "mkswap /swapfile"
+  when: not swapfile_stat.stat.exists
+
+- name: Activate swapfile
+  ansible.builtin.command:
+    cmd: "swapon /swapfile"
+  when: not swapfile_stat.stat.exists
+
+- name: Ensure swapfile entry in /etc/fstab
+  ansible.posix.mount:
+    name: none
+    src: /swapfile
+    fstype: swap
+    opts: sw
+    state: present
+
+- name: Set swappiness to 10 for optimal low-latency memory management
+  ansible.posix.sysctl:
+    name: vm.swappiness
+    value: '10'
+    state: present
+    reload: true

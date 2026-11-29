@@ -4,7 +4,7 @@
 # Never commit terraform.tfvars containing confidential credentials.
 # ==============================================================================
 
-aws_region            = "us-east-1"
+aws_region            = "ap-southeast-1"
 environment           = "production"
 app_name              = "algions-ecommerce"
 instance_type         = "t3.medium"
@@ -12,7 +12,6 @@ vpc_cidr              = "10.0.0.0/16"
 public_subnet_cidr    = "10.0.1.0/24"
 allowed_ingress_cidrs = ["0.0.0.0/0"]
 root_volume_size      = 30
-db_volume_size        = 20
 backup_retention_days = 30
 log_retention_days    = 14
 github_repository     = "Areeb8792/Alg-eCom"

@@ -4,6 +4,14 @@
 # Ensures Nginx has active certificates before binding to port 443.
 # ==============================================================================
 
+- name: Ensure TLS certificates directory exists
+  ansible.builtin.file:
+    path: "{{ app_dir }}/infra/nginx/ssl/live"
+    state: directory
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0750'
+
 - name: Check if TLS certificates exist in live directory
   ansible.builtin.stat:
     path: "{{ app_dir }}/infra/nginx/ssl/live/fullchain.pem"

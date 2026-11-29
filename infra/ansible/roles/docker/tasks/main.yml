@@ -26,6 +26,13 @@
     mode: '0755'
     force: false
 
+- name: Symlink docker-compose to /usr/local/bin/docker-compose
+  ansible.builtin.file:
+    src: /usr/local/lib/docker/cli-plugins/docker-compose
+    dest: /usr/local/bin/docker-compose
+    state: link
+    force: true
+
 - name: Create /etc/docker directory
   ansible.builtin.file:
     path: /etc/docker

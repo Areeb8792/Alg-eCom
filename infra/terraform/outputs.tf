@@ -33,10 +33,6 @@ output "application_url" {
   value       = var.domain_name != "" ? "https://${var.domain_name}" : "http://${aws_eip.app_eip.public_ip}"
 }
 
-output "postgres_volume_id" {
-  description = "Persistent EBS Volume ID allocated for PostgreSQL storage"
-  value       = aws_ebs_volume.postgres_data.id
-}
 
 output "backup_s3_bucket" {
   description = "Encrypted S3 bucket for automated off-site database backups"

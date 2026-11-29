@@ -1,35 +1,9 @@
 # ==============================================================================
 # Algions Platform — Persistent Storage Architecture
-# 1. Independent EBS volume for PostgreSQL (Preserved across EC2 replacements)
-# 2. Encrypted S3 bucket for off-site PostgreSQL database backups
-# 3. Dedicated ephemeral S3 bucket for Ansible SSM file transfers
+# 1. Encrypted S3 bucket for off-site PostgreSQL database backups (Neon dumps)
+# 2. Dedicated ephemeral S3 bucket for Ansible SSM file transfers
+# (Dedicated EBS database volume removed; production database is hosted on Neon)
 # ==============================================================================
-
-# Persistent EBS Volume for Database (Co-located in the same Availability Zone)
-resource "aws_ebs_volume" "postgres_data" {
-  availability_zone = aws_instance.app_server.availability_zone
-  size              = var.db_volume_size
-  type              = "gp3"
-  encrypted         = true
-
-  tags = {
-    Name        = "${var.app_name}-${var.environment}-postgres-data"
-    Component   = "database-storage"
-    Environment = var.environment
-  }
-
-  lifecycle {
-    prevent_destroy = false
-  }
-}
-
-# Attachment to EC2 Instance (Presented as /dev/sdf)
-resource "aws_volume_attachment" "postgres_data_attach" {
-  device_name                    = "/dev/sdf"
-  volume_id                      = aws_ebs_volume.postgres_data.id
-  instance_id                    = aws_instance.app_server.id
-  stop_instance_before_detaching = true
-}
 
 # S3 Encrypted Backup Storage with Automated Lifecycle Expiration
 resource "aws_s3_bucket" "backups" {

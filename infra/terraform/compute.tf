@@ -43,6 +43,11 @@ resource "aws_instance" "app_server" {
     instance_metadata_tags      = "enabled"
   }
 
+  # Cost Protection: Enforce Standard burstable CPU credits to eliminate unexpected surplus charges
+  credit_specification {
+    cpu_credits = "standard"
+  }
+
   root_block_device {
     volume_size           = var.root_volume_size
     volume_type           = "gp3"

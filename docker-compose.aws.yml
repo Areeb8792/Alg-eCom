@@ -7,18 +7,18 @@
 name: algions-production
 
 services:
-  # 1. Primary Relational Database (PostgreSQL 16 Alpine on Persistent EBS Storage)
+  # 1. Primary Relational Database (Optional isolated / local DB; production uses Neon)
   postgres:
     image: postgres:16-alpine
     container_name: algions-postgres
     restart: unless-stopped
+    profiles:
+      - local-db
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-algions_db}
       POSTGRES_USER: ${POSTGRES_USER:-algions_admin}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be configured}
     volumes:
-      # Persistent EBS volume mount on EC2 host:
-      - ${POSTGRES_DATA_DIR:-/opt/algions/data/postgres}:/var/lib/postgresql/data
       - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
     networks:
       - internal_network
@@ -39,22 +39,17 @@ services:
         max-size: "50m"
         max-file: "3"
 
-  # 2. Database Migration Runner (One-Shot Container using algions_admin DDL Role)
+  # 2. Database Migration Runner (One-Shot Container using DDL Role)
   migration:
     image: ${API_IMAGE:-ghcr.io/areeb8792/alg-ecom/api:latest}
     restart: "no"
     environment:
       NODE_ENV: production
-      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be configured}
-      DB_HOST: postgres
-      DB_PORT: 5432
-      DB_NAME: ${DB_NAME:-algions_db}
-      DB_USER: ${DB_MIGRATION_USER:-algions_admin}
-      DB_PASSWORD: ${DB_MIGRATION_PASSWORD:?DB_MIGRATION_PASSWORD must be configured}
+      DATABASE_URL: ${DATABASE_MIGRATION_URL:-${DATABASE_URL:?DATABASE_URL must be configured}}
+      DB_SSL: ${DB_SSL:-true}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be configured}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     command: ["node", "dist/database/migrate.js"]
-    depends_on:
-      postgres:
-        condition: service_healthy
     networks:
       - internal_network
     profiles:
@@ -77,16 +72,19 @@ services:
     restart: unless-stopped
     environment:
       NODE_ENV: production
+      NODE_OPTIONS: "--max-old-space-size=384"
       HOST: 0.0.0.0
       PORT: 4000
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be configured}
+      DB_POOL_MIN: ${DB_POOL_MIN:-2}
+      DB_POOL_MAX: ${DB_POOL_MAX:-8}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be configured}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin@algions.com}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD must be configured}
       DB_APP_PASSWORD: ${DB_APP_PASSWORD:-}
       DB_MIGRATION_PASSWORD: ${DB_MIGRATION_PASSWORD:-}
       DB_BACKUP_PASSWORD: ${DB_BACKUP_PASSWORD:-}
-      DB_SSL: ${DB_SSL:-false}
+      DB_SSL: ${DB_SSL:-true}
       CORS_ORIGIN: ${CORS_ORIGIN:-https://localhost,http://localhost}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       STORE_CURRENCY: ${STORE_CURRENCY:-INR}
@@ -97,9 +95,6 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_FROM: ${SMTP_FROM:-HEAVYWEIGHT Protocol <noreply@algions.com>}
-    depends_on:
-      postgres:
-        condition: service_healthy
     networks:
       - internal_network
     healthcheck:
@@ -111,13 +106,13 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '1.0'
-          memory: 512M
+          cpus: '0.8'
+          memory: 450M
     logging:
       driver: "json-file"
       options:
-        max-size: "50m"
-        max-file: "3"
+        max-size: "20m"
+        max-file: "2"
 
   # 4. Web Frontend & Edge Reverse Proxy (Nginx 1.25 + React SPA)
   nginx:
@@ -152,12 +147,12 @@ services:
       resources:
         limits:
           cpus: '0.5'
-          memory: 256M
+          memory: 150M
     logging:
       driver: "json-file"
       options:
-        max-size: "50m"
-        max-file: "3"
+        max-size: "20m"
+        max-file: "2"
 
   # 5. Application Telemetry Scraper (Prometheus 3.x)
   prometheus:
@@ -168,7 +163,9 @@ services:
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
       - '--storage.tsdb.path=/prometheus'
-      - '--storage.tsdb.retention.time=15d'
+      - '--storage.tsdb.retention.time=7d'
+      - '--storage.tsdb.max-block-duration=2h'
+      - '--storage.tsdb.min-block-duration=2h'
       - '--web.enable-lifecycle'
     volumes:
       - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
@@ -181,8 +178,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '0.5'
-          memory: 256M
+          cpus: '0.3'
+          memory: 192M
     logging:
       driver: "json-file"
       options:
@@ -212,8 +209,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '0.5'
-          memory: 256M
+          cpus: '0.3'
+          memory: 150M
     logging:
       driver: "json-file"
       options:

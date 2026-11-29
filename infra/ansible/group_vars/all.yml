@@ -11,6 +11,9 @@ app_group: algions
 postgres_device: /dev/sdf
 postgres_mount_dir: "{{ app_dir }}/data/postgres"
 
+# Database Architecture: Set to true for external Managed PostgreSQL (e.g. Neon)
+use_external_database: true
+
 # Container Registry
 registry_url: ghcr.io
 image_repo_prefix: ghcr.io/areeb8792/alg-ecom
