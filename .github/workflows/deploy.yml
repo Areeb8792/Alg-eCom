@@ -48,32 +48,44 @@ jobs:
 
           # 2. Check if releases/manifest.json matches requested release
           MANIFEST_FILE="releases/manifest.json"
-          if [ -f "$MANIFEST_FILE" ]; then
-            echo "Loading release manifest: $MANIFEST_FILE"
-            API_REF=$(jq -r '.images.api.ref // empty' "$MANIFEST_FILE")
-            WEB_REF=$(jq -r '.images.web.ref // empty' "$MANIFEST_FILE")
-            COMMIT_SHA=$(jq -r '.commit_sha // empty' "$MANIFEST_FILE")
-            MANIFEST_TAG=$(jq -r '.release_version // empty' "$MANIFEST_FILE")
+          if [ ! -f "$MANIFEST_FILE" ]; then
+            echo "::error title=MISSING_MANIFEST::Release manifest $MANIFEST_FILE not found! Production deployment requires a validated release manifest."
+            exit 1
           fi
 
-          # If manifest contains immutable references and matches tag or sha
-          if [ -n "$API_REF" ] && [ -n "$WEB_REF" ] && [ "$API_REF" != "null" ] && [ "$WEB_REF" != "null" ]; then
-            echo "✓ Found validated immutable release references in manifest:"
-            echo "  API Image: $API_REF"
-            echo "  Web Image: $WEB_REF"
-            echo "  Commit SHA: ${COMMIT_SHA:-${{ github.sha }}}"
-            echo "api_image=$API_REF" >> $GITHUB_OUTPUT
-            echo "web_image=$WEB_REF" >> $GITHUB_OUTPUT
-            echo "commit_sha=${COMMIT_SHA:-${{ github.sha }}}" >> $GITHUB_OUTPUT
-            echo "release_version=${MANIFEST_TAG:-$RELEASE_INPUT}" >> $GITHUB_OUTPUT
-          else
-            # Fallback to resolving immutable tag format
-            echo "::notice::Using validated version tag: $RELEASE_INPUT"
-            echo "api_image=ghcr.io/${{ github.repository }}/api:$RELEASE_INPUT" >> $GITHUB_OUTPUT
-            echo "web_image=ghcr.io/${{ github.repository }}/web:$RELEASE_INPUT" >> $GITHUB_OUTPUT
-            echo "commit_sha=${{ github.sha }}" >> $GITHUB_OUTPUT
-            echo "release_version=$RELEASE_INPUT" >> $GITHUB_OUTPUT
+          echo "Loading release manifest: $MANIFEST_FILE"
+          API_REF=$(jq -r '.images.api.ref // empty' "$MANIFEST_FILE")
+          WEB_REF=$(jq -r '.images.web.ref // empty' "$MANIFEST_FILE")
+          COMMIT_SHA=$(jq -r '.commit_sha // empty' "$MANIFEST_FILE")
+          MANIFEST_TAG=$(jq -r '.release_version // empty' "$MANIFEST_FILE")
+
+          # 3. Enforce strict regex: ghcr.io/<org>/<repo>/api@sha256:<64 hex chars>
+          DIGEST_REGEX="^ghcr\.io/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/(api|web)@sha256:[a-f0-9]{64}$"
+          if ! echo "$API_REF" | grep -qE "$DIGEST_REGEX"; then
+            echo "::error title=INVALID_API_DIGEST::API image reference '$API_REF' is not a valid GHCR @sha256:64-hex digest reference!"
+            exit 1
           fi
+
+          if ! echo "$WEB_REF" | grep -qE "$DIGEST_REGEX"; then
+            echo "::error title=INVALID_WEB_DIGEST::Web image reference '$WEB_REF' is not a valid GHCR @sha256:64-hex digest reference!"
+            exit 1
+          fi
+
+          if [ -z "$COMMIT_SHA" ] || [ "$COMMIT_SHA" = "null" ]; then
+            echo "::error title=MISSING_COMMIT_SHA::Release manifest must record the actual source commit SHA!"
+            exit 1
+          fi
+
+          echo "✓ Validated immutable release references from manifest:"
+          echo "  API Image:  $API_REF"
+          echo "  Web Image:  $WEB_REF"
+          echo "  Commit SHA: $COMMIT_SHA"
+          echo "  Release:    $MANIFEST_TAG"
+
+          echo "api_image=$API_REF" >> $GITHUB_OUTPUT
+          echo "web_image=$WEB_REF" >> $GITHUB_OUTPUT
+          echo "commit_sha=$COMMIT_SHA" >> $GITHUB_OUTPUT
+          echo "release_version=$MANIFEST_TAG" >> $GITHUB_OUTPUT
 
       - name: Configure AWS Credentials via OIDC
         uses: aws-actions/configure-aws-credentials@v4
@@ -130,9 +142,9 @@ jobs:
 
           echo "Target Public IP: ${PUBLIC_IP}"
 
-          # 1. Probe Readiness Endpoint (Self-Signed TLS via Nginx)
-          echo "Probing /api/v1/health/ready..."
-          READY_RESP=$(curl -k -s -w "\n%{http_code}" --max-time 15 "https://${PUBLIC_IP}/api/v1/health/ready")
+          # 1. Probe Readiness Endpoint (Publicly Trusted Let's Encrypt TLS via Nginx)
+          echo "Probing /api/v1/health/ready with strict TLS verification..."
+          READY_RESP=$(curl -s -w "\n%{http_code}" --max-time 15 "https://${PUBLIC_IP}/api/v1/health/ready")
           HTTP_STATUS=$(echo "$READY_RESP" | tail -n1)
           BODY=$(echo "$READY_RESP" | head -n -1)
 
@@ -144,11 +156,11 @@ jobs:
             echo "::error title=HEALTH_STATUS_DEGRADED::Health response does not report status ok! Body: $BODY"
             exit 1
           fi
-          echo "✓ Readiness probe passed (HTTP 200, status=ok)."
+          echo "✓ Readiness probe passed with trusted TLS (HTTP 200, status=ok)."
 
           # 2. Probe Catalog API Endpoint
-          echo "Probing /api/v1/products..."
-          PRODUCTS_RESP=$(curl -k -s -w "\n%{http_code}" --max-time 15 "https://${PUBLIC_IP}/api/v1/products")
+          echo "Probing /api/v1/products with strict TLS verification..."
+          PRODUCTS_RESP=$(curl -s -w "\n%{http_code}" --max-time 15 "https://${PUBLIC_IP}/api/v1/products")
           PROD_HTTP=$(echo "$PRODUCTS_RESP" | tail -n1)
           PROD_BODY=$(echo "$PRODUCTS_RESP" | head -n -1)
 
@@ -160,8 +172,8 @@ jobs:
           echo "✓ Products API responded with HTTP 200 (Count: ${PROD_COUNT:-verified})."
 
           # 3. Probe Storefront Landing Page
-          echo "Probing Storefront / ..."
-          WEB_STATUS=$(curl -k -s -o /dev/null -w "%{http_code}" --max-time 15 "https://${PUBLIC_IP}/")
+          echo "Probing Storefront / with strict TLS verification..."
+          WEB_STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 "https://${PUBLIC_IP}/")
           if [ "$WEB_STATUS" != "200" ]; then
             echo "::error title=STOREFRONT_FAILED::Storefront returned HTTP $WEB_STATUS!"
             exit 1

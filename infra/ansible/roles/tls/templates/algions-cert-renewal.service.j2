@@ -1,0 +1,11 @@
+[Unit]
+Description=Algions Let's Encrypt TLS Certificate Renewal
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/bin/bash {{ app_dir }}/scripts/renew-cert.sh
+StandardOutput=journal
+StandardError=journal

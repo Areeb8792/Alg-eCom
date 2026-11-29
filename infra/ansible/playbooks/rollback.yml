@@ -53,6 +53,13 @@
         msg: "Only 1 deployment record exists. No prior known-good version available."
       when: previous_release is not defined
 
+    - name: Assert previous release contains validated immutable GHCR image digests
+      ansible.builtin.assert:
+        that:
+          - previous_release.api_image is match('^ghcr\.io/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/api@sha256:[a-f0-9]{64}$')
+          - previous_release.web_image is match('^ghcr\.io/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/web@sha256:[a-f0-9]{64}$')
+        fail_msg: "Rollback aborted: Previous release contains invalid or non-digest image reference!"
+
     - name: Rollback containers to previous release
       ansible.builtin.command:
         cmd: "docker compose -f docker-compose.aws.yml up -d --remove-orphans api nginx prometheus grafana"

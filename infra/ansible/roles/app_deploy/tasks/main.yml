@@ -4,18 +4,19 @@
 # Deploys immutable release images, runs database migrations, and verifies readiness.
 # ==============================================================================
 
-- name: Validate that release images are specified and immutable (no mutable 'latest' tags)
+- name: Enforce digest-only approved GHCR image references for production deployment
   ansible.builtin.assert:
     that:
       - release_api_image is defined
-      - release_api_image | length > 0
-      - "':latest' not in release_api_image"
+      - release_api_image is match('^ghcr\.io/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/api@sha256:[a-f0-9]{64}$')
       - release_web_image is defined
-      - release_web_image | length > 0
-      - "':latest' not in release_web_image"
+      - release_web_image is match('^ghcr\.io/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/web@sha256:[a-f0-9]{64}$')
       - release_commit_sha is defined
-      - release_commit_sha | length > 0
-    fail_msg: "Production deployment rejected: release_api_image and release_web_image must be specified, immutable (digest or immutable version tag), and cannot use mutable ':latest'."
+      - release_commit_sha is match('^[a-f0-9]{7,40}$')
+    fail_msg: >-
+      Production deployment rejected: Every API and frontend image reference MUST match an approved GHCR
+      repository followed by @sha256: and a 64-character hexadecimal digest. Mutable tags, latest, version tags,
+      and commit tags are strictly forbidden as direct deployment references.
 
 - name: Acquire host-level deployment lock
   ansible.builtin.copy:
