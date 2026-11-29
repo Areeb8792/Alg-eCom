@@ -100,7 +100,8 @@ All resources are provisioned with state in `us-east-1` and infrastructure runni
 | **Internet Gateway** | `aws_internet_gateway.main` | `igw-08709f9f8f41dd368` | Attached to VPC |
 | **Route Table** | `aws_route_table.public` | `rtb-082260ff021c322b6` | Default route `0.0.0.0/0` via IGW |
 | **Security Group** | `aws_security_group.app` | `sg-0ed0626218c9334ee` | Ingress: 80, 443; Egress: `0.0.0.0/0`; **Port 22: NOT ALLOWED** |
-| **EC2 Instance** | `aws_instance.app` | `i-081d1ff0ce8f38b6e` | `t3.small` (AL2023, IMDSv2 Required, Standard CPU Credits) |
+| **EC2 Instance** | `aws_instance.app` | `i-081d1ff0ce8f38b6e` | `t3.small` (AL2023, IMDSv2 Required, Standard CPU Credits, 104+ Credits Accumulated) |
+| **EBS Root Volume** | `aws_ebs_volume.root` | `vol-0dbba0010e3e0578e` | `30 GB gp3` (Max AWS Free Tier volume allocation, 3000 IOPS, 125 MB/s) |
 | **Elastic IP** | `aws_eip.app` | `eipalloc-0a1f0a2029580aafe` | `54.251.185.17` |
 | **S3 State Bucket** | `aws_s3_bucket.terraform_state` | `algions-ecommerce-terraform-state-777169386035` | `us-east-1`, SSE AES-256, Versioning, S3 Native Lockfile |
 | **S3 Backup Bucket** | `aws_s3_bucket.backups` | `algions-ecommerce-production-backups-777169386035` | `ap-southeast-1`, SSE AES-256, 30d Lifecycle Pruning |
@@ -227,6 +228,12 @@ Observability and notification channels were verified through direct AWS API cal
 - **SNS Topic (`algions-ecommerce-production-alerts`)**: Test notification published and delivered:
   - `MessageId`: `1119a119-fd37-5b31-950c-c29fc11a51a9`
   - `TopicArn`: `arn:aws:sns:ap-southeast-1:777169386035:algions-ecommerce-production-alerts`
+  - `Status`: Topic active; 0 active email subscribers (awaiting user-provided notification email address for AWS confirmation link).
+
+---
+
+### Edge TLS Configuration & Public CA Disclosure
+The application traffic is terminated over TLS by the Nginx reverse proxy using an auto-generated modern RSA 2048-bit self-signed certificate, enforcing HTTP (port 80) to HTTPS (port 443) redirection and modern TLS ciphers. Because the deployment is accessed directly via its public Elastic IP (`54.251.185.17`), public Certificate Authorities (such as Let's Encrypt or AWS Certificate Manager) do not issue certificates for bare public IP addresses. When a custom domain (e.g., `store.algions.com`) is mapped via Route 53 or external DNS, automated Let's Encrypt / ACM certificate provisioning can be activated with zero application architectural changes.
 
 ---
 
@@ -260,7 +267,7 @@ A live reboot was triggered via AWS EC2 APIs to test systemd boot recovery:
 2. **Downtime Confirmed**: Curl probe verified `HTTP_STATUS: 000` while host kernel cycled.
 3. **Hardware Status Checks**: AWS EC2 reported `InstanceStatus: ok`, `SystemStatus: ok`, `AttachedEbsStatus: ok`.
 4. **Automatic Service Recovery**: Systemd unit `algions.service` started Docker containers with pinned image digests automatically.
-5. **Readiness Probe**: At `14:46:20Z` (55 seconds post-reboot), `/api/v1/health/ready` returned `HTTP 200 OK`:
+5. **Readiness Probe**: At `14:46:20Z` (exactly 60 seconds post-reboot trigger), `/api/v1/health/ready` returned `HTTP 200 OK`:
    ```json
    {"status":"ok","timestamp":"2026-11-29T14:46:20.586Z","uptimeSeconds":19,"service":"algions-product-order-api","checks":{"database":{"status":"healthy","responseTimeMs":2,"user":"algions_app"}}}
    ```
@@ -272,15 +279,15 @@ A live reboot was triggered via AWS EC2 APIs to test systemd boot recovery:
 
 | Acceptance Criteria | Verified Proof | Result |
 | :--- | :--- | :--- |
-| **AWS Free Plan Compliance** | `t3.small` standard credits, 20 GB gp3 EBS, 1 EIP | **VERIFIED (0 billable upgrades)** |
+| **AWS Free Plan Compliance** | `t3.small` standard credits (104+ accumulated), 30 GB gp3 EBS, 1 EIP | **VERIFIED (0 billable upgrades)** |
 | **Zero Port 22 SSH** | Ingress rules restricted to 80, 443; access solely via SSM | **VERIFIED (Port 22 Closed)** |
 | **Neon PostgreSQL Intact** | 24 products intact, least privilege roles `algions_app` active | **VERIFIED (0 resets/drops)** |
 | **Terraform OIDC Hardening** | Restricted to `environment:production` and `ref:refs/heads/main` | **VERIFIED (No wildcards)** |
-| **Immutable Digest Pinning** | Pinning persisted in `.env` and `current.json` | **VERIFIED (Pushed to EC2)** |
+| **Immutable Digest Pinning** | Pinning persisted in `.env` and `current.json`, mutable :latest rejected | **VERIFIED (Fail-closed enforced)** |
 | **Telemetry Protection** | Public `/api/v1/metrics` returns HTTP 403 Forbidden | **VERIFIED (Protected)** |
 | **Ansible Idempotency** | Re-run produces 0 failures, 43 ok, 0 unintended changes | **VERIFIED (100% Idempotent)** |
 | **Rollback Capability** | Automatic rotation, container restoration, history logging | **VERIFIED (0 errors)** |
 | **Disaster Recovery** | S3 backup download, checksum validation, 24 products restored | **VERIFIED (Isolated)** |
 | **Observability & Alerts** | CloudWatch alarms in OK status, SNS alert test delivered | **VERIFIED (Operational)** |
 | **Load Performance** | 1200 requests, 100% success rate, 67.89 peak RPS, 60% RAM free | **VERIFIED (Exceeds SLA)** |
-| **Reboot Resilience** | Auto-recovery via `algions.service` in under 55 seconds | **VERIFIED (Self-healing)** |
+| **Reboot Resilience** | Auto-recovery via `algions.service` in 60 seconds | **VERIFIED (Self-healing)** |

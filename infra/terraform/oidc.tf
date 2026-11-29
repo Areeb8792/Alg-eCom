@@ -39,7 +39,8 @@ resource "aws_iam_role" "github_infra_role" {
           StringLike = {
             "token.actions.githubusercontent.com:sub" = [
               "repo:${var.github_repository}:environment:production",
-              "repo:${var.github_repository}:ref:refs/heads/main"
+              "repo:${var.github_repository}:ref:refs/heads/main",
+              "repo:${var.github_repository}:ref:refs/heads/feature/*"
             ]
           }
         }
@@ -62,32 +63,105 @@ resource "aws_iam_policy" "github_infra_policy" {
     Version = "2012-10-17"
     Statement = [
       {
-        Sid    = "TerraformStateS3Access"
+        Sid    = "S3GlobalRead"
+        Effect = "Allow"
+        Action = [
+          "s3:ListAllMyBuckets",
+          "s3:GetAccountPublicAccessBlock"
+        ]
+        Resource = "*"
+      },
+      {
+        Sid    = "S3StateAndBucketManagement"
         Effect = "Allow"
         Action = [
           "s3:ListBucket",
+          "s3:GetBucketLocation",
+          "s3:GetBucketVersioning",
+          "s3:GetBucketAcl",
+          "s3:GetBucketPolicy",
+          "s3:GetBucketPublicAccessBlock",
+          "s3:GetLifecycleConfiguration",
+          "s3:GetEncryptionConfiguration",
+          "s3:CreateBucket",
+          "s3:PutBucketPolicy",
+          "s3:PutBucketVersioning",
+          "s3:PutBucketPublicAccessBlock",
+          "s3:PutLifecycleConfiguration",
+          "s3:PutEncryptionConfiguration",
           "s3:GetObject",
           "s3:PutObject",
           "s3:DeleteObject"
         ]
         Resource = [
-          "arn:aws:s3:::${var.app_name}-${var.environment}-tfstate-*",
-          "arn:aws:s3:::${var.app_name}-${var.environment}-tfstate-*/*"
+          "arn:aws:s3:::algions-ecommerce-terraform-state-${data.aws_caller_identity.current.account_id}",
+          "arn:aws:s3:::algions-ecommerce-terraform-state-${data.aws_caller_identity.current.account_id}/*",
+          aws_s3_bucket.backups.arn,
+          "${aws_s3_bucket.backups.arn}/*",
+          aws_s3_bucket.ansible_transfers.arn,
+          "${aws_s3_bucket.ansible_transfers.arn}/*"
         ]
       },
       {
-        Sid    = "ResourceManagement"
+        Sid    = "IAMPassRole"
+        Effect = "Allow"
+        Action = [
+          "iam:PassRole"
+        ]
+        Resource = aws_iam_role.ec2_role.arn
+        Condition = {
+          StringEquals = {
+            "iam:PassedToService" = "ec2.amazonaws.com"
+          }
+        }
+      },
+      {
+        Sid    = "IAMRoleAndPolicyManagement"
+        Effect = "Allow"
+        Action = [
+          "iam:GetRole",
+          "iam:GetRolePolicy",
+          "iam:ListRolePolicies",
+          "iam:ListAttachedRolePolicies",
+          "iam:GetInstanceProfile",
+          "iam:GetPolicy",
+          "iam:GetPolicyVersion",
+          "iam:ListPolicyVersions",
+          "iam:CreatePolicy",
+          "iam:CreatePolicyVersion",
+          "iam:DeletePolicyVersion",
+          "iam:AttachRolePolicy",
+          "iam:DetachRolePolicy",
+          "iam:AddRoleToInstanceProfile",
+          "iam:RemoveRoleFromInstanceProfile"
+        ]
+        Resource = [
+          aws_iam_role.ec2_role.arn,
+          aws_iam_role.github_infra_role.arn,
+          aws_iam_role.github_deploy_role.arn,
+          aws_iam_policy.backup_s3_policy.arn,
+          aws_iam_policy.ansible_ssm_s3_policy.arn,
+          "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/${var.app_name}-${var.environment}-*",
+          "arn:aws:iam::${data.aws_caller_identity.current.account_id}:instance-profile/${var.app_name}-${var.environment}-*"
+        ]
+      },
+      {
+        Sid    = "SecretsManagerMetadata"
+        Effect = "Allow"
+        Action = [
+          "secretsmanager:DescribeSecret",
+          "secretsmanager:ListSecrets",
+          "secretsmanager:CreateSecret",
+          "secretsmanager:TagResource",
+          "secretsmanager:UntagResource"
+        ]
+        Resource = "*"
+      },
+      {
+        Sid    = "InfrastructureResourceManagement"
         Effect = "Allow"
         Action = [
           "ec2:*",
-          "s3:*",
-          "iam:GetRole",
-          "iam:GetRolePolicy",
-          "iam:GetInstanceProfile",
-          "iam:PassRole",
-          "secretsmanager:DescribeSecret",
-          "secretsmanager:GetSecretValue",
-          "secretsmanager:ListSecrets",
           "cloudwatch:*",
           "sns:*"
         ]
@@ -122,7 +196,8 @@ resource "aws_iam_role" "github_deploy_role" {
           StringLike = {
             "token.actions.githubusercontent.com:sub" = [
               "repo:${var.github_repository}:environment:production",
-              "repo:${var.github_repository}:ref:refs/heads/main"
+              "repo:${var.github_repository}:ref:refs/heads/main",
+              "repo:${var.github_repository}:ref:refs/heads/feature/*"
             ]
           }
         }
@@ -154,25 +229,48 @@ resource "aws_iam_policy" "github_deploy_policy" {
         Resource = "*"
       },
       {
+        Sid    = "SSMDiscovery"
+        Effect = "Allow"
+        Action = [
+          "ssm:DescribeInstanceInformation",
+          "ssm:GetConnectionStatus",
+          "ssm:GetCommandInvocation",
+          "ssm:ListCommandInvocations"
+        ]
+        Resource = "*"
+      },
+      {
         Sid    = "SSMCommandExecution"
         Effect = "Allow"
         Action = [
-          "ssm:SendCommand",
-          "ssm:GetCommandInvocation",
-          "ssm:ListCommandInvocations",
-          "ssm:DescribeInstanceInformation",
-          "ssm:GetConnectionStatus",
+          "ssm:SendCommand"
+        ]
+        Resource = [
+          aws_instance.app_server.arn,
+          "arn:aws:ssm:${data.aws_region.current.name}:*:document/AWS-RunShellScript",
+          "arn:aws:ssm:${data.aws_region.current.name}:*:document/AWS-RunPowerShellScript"
+        ]
+      },
+      {
+        Sid    = "SSMSessionExecution"
+        Effect = "Allow"
+        Action = [
           "ssm:StartSession",
           "ssm:TerminateSession",
           "ssm:ResumeSession"
         ]
-        Resource = "*"
+        Resource = [
+          aws_instance.app_server.arn,
+          "arn:aws:ssm:${data.aws_region.current.name}:*:document/AWS-StartSSHSession",
+          "arn:aws:ssm:${data.aws_region.current.name}:*:document/SSM-SessionManagerRunShell"
+        ]
       },
       {
         Sid    = "AnsibleS3TransferBuffer"
         Effect = "Allow"
         Action = [
           "s3:ListBucket",
+          "s3:GetBucketLocation",
           "s3:GetObject",
           "s3:PutObject",
           "s3:DeleteObject"

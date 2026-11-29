@@ -4,6 +4,19 @@
 # Deploys immutable release images, runs database migrations, and verifies readiness.
 # ==============================================================================
 
+- name: Validate that release images are specified and immutable (no mutable 'latest' tags)
+  ansible.builtin.assert:
+    that:
+      - release_api_image is defined
+      - release_api_image | length > 0
+      - "':latest' not in release_api_image"
+      - release_web_image is defined
+      - release_web_image | length > 0
+      - "':latest' not in release_web_image"
+      - release_commit_sha is defined
+      - release_commit_sha | length > 0
+    fail_msg: "Production deployment rejected: release_api_image and release_web_image must be specified, immutable (digest or immutable version tag), and cannot use mutable ':latest'."
+
 - name: Acquire host-level deployment lock
   ansible.builtin.copy:
     content: "locked_at={{ ansible_date_time.iso8601 }} pid=ansible"
@@ -105,8 +118,8 @@
     cmd: "docker compose -f docker-compose.aws.yml pull"
     chdir: "{{ app_dir }}"
   environment:
-    API_IMAGE: "{{ release_api_image | default('ghcr.io/areeb8792/alg-ecom/api:latest') }}"
-    WEB_IMAGE: "{{ release_web_image | default('ghcr.io/areeb8792/alg-ecom/web:latest') }}"
+    API_IMAGE: "{{ release_api_image }}"
+    WEB_IMAGE: "{{ release_web_image }}"
   register: pull_result
   changed_when: "'Downloaded' in pull_result.stdout or 'Pulling' in pull_result.stdout"
 
@@ -140,7 +153,7 @@
     cmd: "docker compose -f docker-compose.aws.yml run --rm migration"
     chdir: "{{ app_dir }}"
   environment:
-    API_IMAGE: "{{ release_api_image | default('ghcr.io/areeb8792/alg-ecom/api:latest') }}"
+    API_IMAGE: "{{ release_api_image }}"
   register: migration_output
   changed_when: true
   failed_when: migration_output.rc != 0
@@ -150,8 +163,8 @@
     cmd: "docker compose -f docker-compose.aws.yml up -d --remove-orphans api nginx prometheus grafana"
     chdir: "{{ app_dir }}"
   environment:
-    API_IMAGE: "{{ release_api_image | default('ghcr.io/areeb8792/alg-ecom/api:latest') }}"
-    WEB_IMAGE: "{{ release_web_image | default('ghcr.io/areeb8792/alg-ecom/web:latest') }}"
+    API_IMAGE: "{{ release_api_image }}"
+    WEB_IMAGE: "{{ release_web_image }}"
   register: compose_up_result
   changed_when: true
 
@@ -173,7 +186,7 @@
     owner: "{{ app_user }}"
     group: "{{ app_group }}"
     line: >-
-      {"timestamp": "{{ ansible_date_time.iso8601 }}", "status": "SUCCESS", "commit_sha": "{{ release_commit_sha | default('unknown') }}", "api_image": "{{ release_api_image | default('latest') }}", "web_image": "{{ release_web_image | default('latest') }}"}
+      {"timestamp": "{{ ansible_date_time.iso8601 }}", "status": "SUCCESS", "commit_sha": "{{ release_commit_sha }}", "api_image": "{{ release_api_image }}", "web_image": "{{ release_web_image }}"}
 
 - name: Release host-level deployment lock
   ansible.builtin.file:

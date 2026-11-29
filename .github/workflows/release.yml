@@ -83,6 +83,40 @@ jobs:
           provenance: mode=max
           sbom: true
 
+      - name: Generate & Publish Immutable Release Manifest
+        run: |
+          mkdir -p releases
+          TAG="${{ github.event.inputs.release_tag || github.ref_name }}"
+          cat <<EOF > releases/manifest.json
+          {
+            "release_version": "${TAG}",
+            "commit_sha": "${{ github.sha }}",
+            "created_at": "$(date -u +'%Y-%m-%dT%H:%M:%SZ')",
+            "environment": "production",
+            "images": {
+              "api": {
+                "repository": "ghcr.io/${{ github.repository }}/api",
+                "tag": "${TAG}",
+                "digest": "${{ steps.build-api.outputs.digest }}",
+                "ref": "ghcr.io/${{ github.repository }}/api@${{ steps.build-api.outputs.digest }}"
+              },
+              "web": {
+                "repository": "ghcr.io/${{ github.repository }}/web",
+                "tag": "${TAG}",
+                "digest": "${{ steps.build-web.outputs.digest }}",
+                "ref": "ghcr.io/${{ github.repository }}/web@${{ steps.build-web.outputs.digest }}"
+              }
+            }
+          }
+          EOF
+          echo "✓ Generated releases/manifest.json"
+
+      - name: Upload Release Manifest Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-manifest
+          path: releases/manifest.json
+
       - name: Emit Release Artifact Evidence
         run: |
           echo "### 📦 Release Container Manifest" >> $GITHUB_STEP_SUMMARY
