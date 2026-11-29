@@ -12,7 +12,12 @@ data "tls_certificate" "github" {
 resource "aws_iam_openid_connect_provider" "github" {
   url             = "https://token.actions.githubusercontent.com"
   client_id_list  = ["sts.amazonaws.com"]
-  thumbprint_list = [data.tls_certificate.github.certificates[0].sha1_fingerprint]
+  thumbprint_list = [
+    "d367a47959a77b088bec4fe3e7dd3ec9ba733ab5",
+    "6938fd4d98bab03faadb97b34396831e3780aea1",
+    "1c58760252c5f275e3537138e617577a12e8a4a2",
+    "ab9d0263244dd0326eb67015705a667e79cfe998"
+  ]
 
   tags = {
     Name = "GitHub-OIDC-Provider"
