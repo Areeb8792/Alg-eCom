@@ -1,0 +1,21 @@
+---
+# ==============================================================================
+# Algions Platform — Ad-Hoc Database Backup Playbook
+# Triggers pg_dump and uploads encrypted archive with SHA256 checksum to S3.
+# ==============================================================================
+- name: Trigger PostgreSQL Database Backup
+  hosts: all
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Execute database backup script
+      ansible.builtin.command:
+        cmd: "/bin/bash {{ app_dir }}/scripts/backup-db.sh"
+        chdir: "{{ app_dir }}"
+      register: backup_output
+      changed_when: true
+
+    - name: Display backup execution summary
+      ansible.builtin.debug:
+        var: backup_output.stdout_lines

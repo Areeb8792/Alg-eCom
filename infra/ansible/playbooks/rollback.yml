@@ -1,0 +1,66 @@
+---
+# ==============================================================================
+# Algions Platform — Emergency Application Rollback Playbook
+# Restores the previous known-good container release from deployment history.
+# ==============================================================================
+- name: Rollback Algions E-Commerce Application
+  hosts: all
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Verify deployment history file exists
+      ansible.builtin.stat:
+        path: "{{ app_dir }}/.deployment_history.json"
+      register: history_stat
+
+    - name: Fail if no deployment history is present to rollback
+      ansible.builtin.fail:
+        msg: "Cannot rollback: {{ app_dir }}/.deployment_history.json does not exist."
+      when: not history_stat.stat.exists
+
+    - name: Read deployment history records
+      ansible.builtin.command:
+        cmd: "tail -n 2 {{ app_dir }}/.deployment_history.json"
+      register: last_two_deployments
+      changed_when: false
+
+    - name: Parse previous successful release
+      ansible.builtin.set_fact:
+        previous_release: "{{ (last_two_deployments.stdout_lines | first) | from_json }}"
+      when: last_two_deployments.stdout_lines | length >= 2
+
+    - name: Fail if insufficient deployment history entries
+      ansible.builtin.fail:
+        msg: "Only 1 deployment record exists. No prior known-good version available."
+      when: last_two_deployments.stdout_lines | length < 2
+
+    - name: Rollback containers to previous release
+      ansible.builtin.command:
+        cmd: "docker compose -f docker-compose.aws.yml up -d --remove-orphans api nginx"
+        chdir: "{{ app_dir }}"
+      environment:
+        API_IMAGE: "{{ previous_release.api_image }}"
+        WEB_IMAGE: "{{ previous_release.web_image }}"
+      register: rollback_result
+      changed_when: true
+
+    - name: Poll application readiness after rollback
+      ansible.builtin.uri:
+        url: "https://localhost/api/v1/health/ready"
+        validate_certs: false
+        status_code: 200
+      register: rollback_health
+      until: rollback_health.status == 200
+      retries: 20
+      delay: 3
+
+    - name: Record rollback in deployment history ledger
+      ansible.builtin.lineinfile:
+        path: "{{ app_dir }}/.deployment_history.json"
+        create: true
+        mode: '0644'
+        owner: "{{ app_user }}"
+        group: "{{ app_group }}"
+        line: >-
+          {"timestamp": "{{ ansible_date_time.iso8601 }}", "status": "ROLLBACK_RESTORED", "restored_api_image": "{{ previous_release.api_image }}", "restored_web_image": "{{ previous_release.web_image }}"}

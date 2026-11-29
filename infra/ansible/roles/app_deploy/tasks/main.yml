@@ -1,0 +1,122 @@
+---
+# ==============================================================================
+# Role: app_deploy — Application Delivery, Migrations & Health Verification
+# Deploys immutable release images, runs database migrations, and verifies readiness.
+# ==============================================================================
+
+- name: Acquire host-level deployment lock
+  ansible.builtin.copy:
+    content: "locked_at={{ ansible_date_time.iso8601 }} pid=ansible"
+    dest: /tmp/algions-deploy.lock
+    force: false
+    mode: '0644'
+
+- name: Copy production Docker Compose configuration
+  ansible.builtin.copy:
+    src: ../../../../../docker-compose.aws.yml
+    dest: "{{ app_dir }}/docker-compose.aws.yml"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0644'
+
+- name: Copy Nginx configuration directory
+  ansible.builtin.copy:
+    src: ../../../../../infra/nginx/
+    dest: "{{ app_dir }}/infra/nginx/"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0755'
+
+- name: Copy Prometheus configuration directory
+  ansible.builtin.copy:
+    src: ../../../../../infra/prometheus/
+    dest: "{{ app_dir }}/infra/prometheus/"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0755'
+
+- name: Copy Grafana configuration directory
+  ansible.builtin.copy:
+    src: ../../../../../infra/grafana/
+    dest: "{{ app_dir }}/infra/grafana/"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0755'
+
+- name: Pull container images defined in release manifest
+  ansible.builtin.command:
+    cmd: "docker compose -f docker-compose.aws.yml pull"
+    chdir: "{{ app_dir }}"
+  environment:
+    API_IMAGE: "{{ release_api_image | default('ghcr.io/areeb8792/alg-ecom/api:latest') }}"
+    WEB_IMAGE: "{{ release_web_image | default('ghcr.io/areeb8792/alg-ecom/web:latest') }}"
+  register: pull_result
+  changed_when: "'Downloaded' in pull_result.stdout or 'Pulling' in pull_result.stdout"
+
+- name: Ensure PostgreSQL service is healthy before migrations
+  ansible.builtin.command:
+    cmd: "docker compose -f docker-compose.aws.yml up -d postgres"
+    chdir: "{{ app_dir }}"
+  changed_when: false
+
+- name: Wait for PostgreSQL container health check
+  ansible.builtin.command:
+    cmd: "docker inspect --format='{{ '{{' }}.State.Health.Status{{ '}}' }}' algions-postgres"
+  register: postgres_health
+  until: postgres_health.stdout == "healthy"
+  retries: 20
+  delay: 3
+  changed_when: false
+
+- name: Create pre-migration database safety snapshot
+  ansible.builtin.command:
+    cmd: "/bin/bash {{ app_dir }}/scripts/backup-db.sh"
+    chdir: "{{ app_dir }}"
+  register: backup_output
+  changed_when: true
+  failed_when: backup_output.rc != 0
+
+- name: Execute database schema migrations via one-shot migration runner
+  ansible.builtin.command:
+    cmd: "docker compose -f docker-compose.aws.yml run --rm migration"
+    chdir: "{{ app_dir }}"
+  environment:
+    API_IMAGE: "{{ release_api_image | default('ghcr.io/areeb8792/alg-ecom/api:latest') }}"
+  register: migration_output
+  changed_when: true
+  failed_when: migration_output.rc != 0
+
+- name: Launch or update application containers
+  ansible.builtin.command:
+    cmd: "docker compose -f docker-compose.aws.yml up -d --remove-orphans api nginx prometheus grafana"
+    chdir: "{{ app_dir }}"
+  environment:
+    API_IMAGE: "{{ release_api_image | default('ghcr.io/areeb8792/alg-ecom/api:latest') }}"
+    WEB_IMAGE: "{{ release_web_image | default('ghcr.io/areeb8792/alg-ecom/web:latest') }}"
+  register: compose_up_result
+  changed_when: true
+
+- name: Poll application readiness endpoint (/api/v1/health/ready)
+  ansible.builtin.uri:
+    url: "https://localhost/api/v1/health/ready"
+    validate_certs: false
+    status_code: 200
+  register: health_probe
+  until: health_probe.status == 200
+  retries: 25
+  delay: 3
+
+- name: Record successful release in deployment history ledger
+  ansible.builtin.lineinfile:
+    path: "{{ app_dir }}/.deployment_history.json"
+    create: true
+    mode: '0644'
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    line: >-
+      {"timestamp": "{{ ansible_date_time.iso8601 }}", "status": "SUCCESS", "commit_sha": "{{ release_commit_sha | default('unknown') }}", "api_image": "{{ release_api_image | default('latest') }}", "web_image": "{{ release_web_image | default('latest') }}"}
+
+- name: Release host-level deployment lock
+  ansible.builtin.file:
+    path: /tmp/algions-deploy.lock
+    state: absent

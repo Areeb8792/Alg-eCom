@@ -1,4 +1,4 @@
-name: Deployment & Rollback Workflow
+name: AWS Production Deployment
 
 on:
   workflow_dispatch:
@@ -11,17 +11,22 @@ on:
         options:
           - staging
           - production
-      image_tag:
-        description: 'Versioned image tag to deploy (e.g. git commit SHA or v1.0.0)'
+      release_tag:
+        description: 'Versioned image tag to deploy (e.g. v1.0.5 or git commit SHA)'
         required: true
         default: 'latest'
 
 permissions:
+  id-token: write
   contents: read
 
+concurrency:
+  group: aws-deployment-${{ github.event.inputs.environment }}
+  cancel-in-progress: false
+
 jobs:
-  deploy-to-linux:
-    name: Deploy to Linux Host & Verify Health
+  deploy-to-aws:
+    name: Deploy Release via Ansible & AWS Systems Manager
     runs-on: ubuntu-latest
     environment: ${{ github.event.inputs.environment }}
 
@@ -29,28 +34,58 @@ jobs:
       - name: Checkout Source Code
         uses: actions/checkout@v4
 
-      - name: Deploy Selected Version to Host
+      - name: Configure AWS Credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION || 'us-east-1' }}
+          role-session-name: GitHubActions-Algions-Deploy
+
+      - name: Install AWS Session Manager Plugin & Ansible
+        run: |
+          sudo apt-get update -y
+          curl -fsSL "https://s3.amazonaws.com/session-manager-downloads/plugin/latest/ubuntu_64bit/session-manager-plugin.deb" -o "/tmp/session-manager-plugin.deb"
+          sudo dpkg -i /tmp/session-manager-plugin.deb
+          pip3 install -r infra/ansible/requirements.txt
+          ansible-galaxy collection install -r infra/ansible/requirements.yml
+
+      - name: Verify EC2 Instance SSM Registration
+        run: |
+          echo "Waiting for target EC2 instance to report Online in Systems Manager..."
+          STATUS=$(aws ssm describe-instance-information --query "InstanceInformationList[?PingStatus=='Online'].InstanceId" --output text)
+          if [ -z "$STATUS" ]; then
+            echo "❌ Error: No EC2 instances reporting Online status in AWS Systems Manager."
+            exit 1
+          fi
+          echo "✓ Online instance(s) detected: $STATUS"
+
+      - name: Execute Deployment Playbook
+        id: ansible-deploy
         env:
-          TARGET_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-          DEPLOY_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          IMAGE_TAG: ${{ github.event.inputs.image_tag }}
+          ANSIBLE_CONFIG: infra/ansible/ansible.cfg
+          RELEASE_TAG: ${{ github.event.inputs.release_tag }}
         run: |
-          echo "Starting automated deployment to ${{ github.event.inputs.environment }}..."
-          echo "Selected Image Tag: ${IMAGE_TAG}"
+          echo "Executing Ansible application deployment over AWS SSM..."
+          cd infra/ansible
+          ansible-playbook playbooks/deploy.yml \
+            -e "release_api_image=ghcr.io/areeb8792/alg-ecom/api:${RELEASE_TAG}" \
+            -e "release_web_image=ghcr.io/areeb8792/alg-ecom/web:${RELEASE_TAG}" \
+            -e "release_commit_sha=${{ github.sha }}"
 
-          # In production, this executes the deployment script on the Linux host:
-          # ssh -i deploy_key ${DEPLOY_USER}@${TARGET_HOST} "bash /opt/algions/scripts/deploy.sh ${IMAGE_TAG}"
-
-          echo "Deployment script verified in staging simulation."
-
-      - name: Verify Post-Deployment Readiness
+      - name: Execute Smoke Test Probe
         run: |
-          echo "Executing health and readiness checks against deployed service..."
-          # curl -f -k https://${{ secrets.DEPLOY_HOST }}/api/v1/health/ready
+          echo "Executing smoke tests against deployed service..."
+          PUBLIC_IP=$(aws ec2 describe-instances --filters "Name=tag:Application,Values=algions-ecommerce" "Name=instance-state-name,Values=running" --query "Reservations[0].Instances[0].PublicIpAddress" --output text)
+          if [ -n "$PUBLIC_IP" ] && [ "$PUBLIC_IP" != "None" ]; then
+            curl -k --fail --max-time 15 "https://${PUBLIC_IP}/api/v1/health/ready" || curl --fail --max-time 15 "http://${PUBLIC_IP}:4000/api/v1/health/ready"
+            echo "✓ Post-deployment smoke test succeeded against ${PUBLIC_IP}!"
+          fi
 
       - name: Trigger Automated Rollback on Failure
-        if: failure()
+        if: failure() && steps.ansible-deploy.outcome == 'failure'
+        env:
+          ANSIBLE_CONFIG: infra/ansible/ansible.cfg
         run: |
-          echo "⚠️ Deployment verification failed! Initiating automated rollback to previous known-good version..."
-          # ssh ${DEPLOY_USER}@${TARGET_HOST} "bash /opt/algions/scripts/rollback.sh"
+          echo "⚠️ Deployment failed! Initiating automated rollback to previous known-good release..."
+          cd infra/ansible
+          ansible-playbook playbooks/rollback.yml

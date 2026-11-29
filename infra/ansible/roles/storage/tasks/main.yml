@@ -1,0 +1,64 @@
+---
+# ==============================================================================
+# Role: storage — Persistent EBS Volume Discovery & Mount
+# Preserves existing database files across EC2 instance rebuilds.
+# ==============================================================================
+
+- name: Ensure PostgreSQL mount directory exists
+  ansible.builtin.file:
+    path: "{{ postgres_mount_dir }}"
+    state: directory
+    owner: 999
+    group: 999
+    mode: '0700'
+
+# On Amazon Linux 2023, attached EBS volumes (/dev/sdf) appear as NVMe block devices.
+# We resolve the actual NVMe device symlink or scan nvme list.
+- name: Discover PostgreSQL NVMe block device
+  ansible.builtin.shell: |
+    set -o pipefail
+    DEV="/dev/sdf"
+    if [ -b "/dev/xvdf" ]; then
+      DEV="/dev/xvdf"
+    elif [ -b "/dev/sdf" ]; then
+      DEV="/dev/sdf"
+    else
+      # Check NVMe block devices for unmounted external EBS
+      for nvme in $(ls /dev/nvme*n1 2>/dev/null); do
+        if [ "$nvme" != "/dev/nvme0n1" ]; then
+          DEV="$nvme"
+          break
+        fi
+      done
+    fi
+    echo "$DEV"
+  register: ebs_device_discovery
+  changed_when: false
+
+- name: Set resolved storage device variable
+  ansible.builtin.set_fact:
+    target_ebs_device: "{{ ebs_device_discovery.stdout | trim }}"
+
+- name: Format persistent EBS volume with ext4 if not already formatted
+  community.general.filesystem:
+    fstype: ext4
+    dev: "{{ target_ebs_device }}"
+    state: present
+  when: target_ebs_device != "" and target_ebs_device != "/dev/nvme0n1"
+
+- name: Mount persistent EBS volume at postgres data directory
+  ansible.posix.mount:
+    path: "{{ postgres_mount_dir }}"
+    src: "{{ target_ebs_device }}"
+    fstype: ext4
+    opts: "defaults,noatime,nofail"
+    state: mounted
+  when: target_ebs_device != "" and target_ebs_device != "/dev/nvme0n1"
+
+- name: Enforce strict PostgreSQL UID/GID ownership on persistent directory
+  ansible.builtin.file:
+    path: "{{ postgres_mount_dir }}"
+    owner: 999
+    group: 999
+    mode: '0700'
+    state: directory

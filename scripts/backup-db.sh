@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Algions Platform — Database Backup Routine (pg_dump with SHA-256 Checksum)
+# Algions Platform — Database Backup Routine (pg_dump + SHA256 + S3 Upload)
 # ==============================================================================
 set -Eeuo pipefail
 
@@ -31,25 +31,30 @@ if [[ -z "${DB_BACKUP_PASSWORD:-}" ]]; then
     exit 1
 fi
 
+# Detect active Docker compose configuration (AWS vs Local)
+COMPOSE_FILE="docker-compose.yml"
+if [[ -f "${ROOT_DIR}/docker-compose.aws.yml" ]]; then
+    COMPOSE_FILE="docker-compose.aws.yml"
+fi
+
 DOCKER_BIN="docker"
 if ! docker ps &>/dev/null && command -v docker.exe &>/dev/null && docker.exe ps &>/dev/null; then
     DOCKER_BIN="docker.exe"
 fi
 
-echo "[1/4] Executing pg_dump in compressed custom archive format (-Fc) as role '${DB_BACKUP_USER}'..."
+echo "[1/5] Executing pg_dump in compressed custom archive format (-Fc) as role '${DB_BACKUP_USER}'..."
 
-if ${DOCKER_BIN} compose ps -q postgres &>/dev/null; then
-    ${DOCKER_BIN} compose exec -T -e PGPASSWORD="${DB_BACKUP_PASSWORD}" postgres pg_dump -U "${DB_BACKUP_USER}" -d "${DB_NAME}" -Fc > "${BACKUP_FILE}"
+if ${DOCKER_BIN} compose -f "${ROOT_DIR}/${COMPOSE_FILE}" ps -q postgres &>/dev/null; then
+    ${DOCKER_BIN} compose -f "${ROOT_DIR}/${COMPOSE_FILE}" exec -T -e PGPASSWORD="${DB_BACKUP_PASSWORD}" postgres pg_dump -U "${DB_BACKUP_USER}" -d "${DB_NAME}" -Fc > "${BACKUP_FILE}"
 elif command -v pg_dump &>/dev/null; then
     PGPASSWORD="${DB_BACKUP_PASSWORD}" pg_dump -U "${DB_BACKUP_USER}" -d "${DB_NAME}" -Fc -f "${BACKUP_FILE}"
 else
     echo "❌ Error: Neither active PostgreSQL container nor host 'pg_dump' utility found."
-    echo "To execute native PostgreSQL backups, start the container stack with 'docker compose up -d' or install PostgreSQL client tools."
     exit 1
 fi
 
-# [2/4] Verify file existence and non-empty status
-echo "[2/4] Verifying backup file integrity..."
+# [2/5] Verify file existence and non-empty status
+echo "[2/5] Verifying backup file integrity..."
 if [[ ! -s "${BACKUP_FILE}" ]]; then
     echo "❌ Error: Backup file is missing or empty (0 bytes). Aborting."
     rm -f "${BACKUP_FILE}"
@@ -59,8 +64,8 @@ fi
 FILESIZE=$(wc -c < "${BACKUP_FILE}" | tr -d ' ')
 echo "✓ Backup created successfully (${FILESIZE} bytes)."
 
-# [3/4] Generate SHA-256 Checksum
-echo "[3/4] Generating cryptographic SHA-256 checksum..."
+# [3/5] Generate SHA-256 Checksum
+echo "[3/5] Generating cryptographic SHA-256 checksum..."
 if command -v sha256sum &>/dev/null; then
     sha256sum "${BACKUP_FILE}" > "${CHECKSUM_FILE}"
 elif command -v shasum &>/dev/null; then
@@ -68,10 +73,25 @@ elif command -v shasum &>/dev/null; then
 else
     openssl dgst -sha256 "${BACKUP_FILE}" > "${CHECKSUM_FILE}"
 fi
-echo "✓ Checksum recorded in: ${CHECKSUM_FILE}"
+echo "✓ Checksum recorded: $(cat "${CHECKSUM_FILE}")"
 
-# [4/4] Retention policy — Retain backups from last 7 days, prune older
-echo "[4/4] Applying 7-day retention cleanup..."
+# [4/5] Upload to AWS S3 if backup bucket is configured
+S3_BUCKET="${S3_BACKUP_BUCKET:-}"
+if [[ -z "${S3_BUCKET}" && -f "${ROOT_DIR}/infra/terraform/terraform.tfstate" ]]; then
+    S3_BUCKET=$(grep -o '"backup_s3_bucket": "[^"]*' "${ROOT_DIR}/infra/terraform/terraform.tfstate" 2>/dev/null | cut -d'"' -f4 || true)
+fi
+
+if [[ -n "${S3_BUCKET}" ]] && command -v aws &>/dev/null; then
+    echo "[4/5] Synchronizing encrypted backup to AWS S3 bucket: s3://${S3_BUCKET}/database-backups/..."
+    aws s3 cp "${BACKUP_FILE}" "s3://${S3_BUCKET}/database-backups/$(basename "${BACKUP_FILE}")" --sse AES256
+    aws s3 cp "${CHECKSUM_FILE}" "s3://${S3_BUCKET}/database-backups/$(basename "${CHECKSUM_FILE}")" --sse AES256
+    echo "✓ S3 synchronization completed successfully."
+else
+    echo "[4/5] Notice: S3_BACKUP_BUCKET not specified or AWS CLI not installed. Skipping remote S3 upload."
+fi
+
+# [5/5] Local retention policy — Retain local backups from last 7 days, prune older
+echo "[5/5] Applying local 7-day retention cleanup..."
 find "${BACKUP_DIR}" -name "db_backup_*.dump*" -type f -mtime +7 -delete 2>/dev/null || true
 
 echo "================================================================="

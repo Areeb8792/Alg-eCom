@@ -1,0 +1,30 @@
+---
+# ==============================================================================
+# Role: database — PostgreSQL Database Preparation & Privilege Architecture
+# Copies initialization scripts for fresh volume initialization.
+# Existing databases are never overwritten or reset.
+# ==============================================================================
+
+- name: Ensure PostgreSQL init scripts directory exists
+  ansible.builtin.file:
+    path: "{{ app_dir }}/infra/postgres/init"
+    state: directory
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0755'
+
+- name: Copy database schema script
+  ansible.builtin.copy:
+    src: ../../../../../apps/api/src/database/schema.sql
+    dest: "{{ app_dir }}/infra/postgres/init/01_schema.sql"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0644'
+
+- name: Copy database role separation script
+  ansible.builtin.copy:
+    src: ../../../../../apps/api/src/database/roles.sql
+    dest: "{{ app_dir }}/infra/postgres/init/02_roles.sql"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0644'

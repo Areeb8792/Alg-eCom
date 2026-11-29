@@ -1,0 +1,34 @@
+---
+# ==============================================================================
+# Role: tls — TLS Certificate Bootstrap & Validation
+# Ensures Nginx has active certificates before binding to port 443.
+# ==============================================================================
+
+- name: Check if TLS certificates exist in live directory
+  ansible.builtin.stat:
+    path: "{{ app_dir }}/infra/nginx/ssl/live/fullchain.pem"
+  register: tls_cert_stat
+
+- name: Generate fallback self-signed TLS certificate if none present
+  ansible.builtin.command: >
+    openssl req -x509 -nodes -days 365 -newkey rsa:2048
+    -keyout {{ app_dir }}/infra/nginx/ssl/live/privkey.pem
+    -out {{ app_dir }}/infra/nginx/ssl/live/fullchain.pem
+    -subj "/C=US/ST=State/L=City/O=HEAVYWEIGHT/OU=DevOps/CN={{ domain_name | default('localhost') }}"
+  when: not tls_cert_stat.stat.exists
+
+- name: Set strict file permissions on TLS certificate key
+  ansible.builtin.file:
+    path: "{{ app_dir }}/infra/nginx/ssl/live/privkey.pem"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0600'
+  when: not tls_cert_stat.stat.exists
+
+- name: Set readable file permissions on TLS certificate fullchain
+  ansible.builtin.file:
+    path: "{{ app_dir }}/infra/nginx/ssl/live/fullchain.pem"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0644'
+  when: not tls_cert_stat.stat.exists

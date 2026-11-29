@@ -1,0 +1,24 @@
+# ==============================================================================
+# Algions Platform — Ansible Global Group Variables (All Environments)
+# ==============================================================================
+
+app_name: algions-ecommerce
+app_dir: /opt/algions
+app_user: algions
+app_group: algions
+
+# Persistent Postgres EBS Mount
+postgres_device: /dev/sdf
+postgres_mount_dir: "{{ app_dir }}/data/postgres"
+
+# Container Registry
+registry_url: ghcr.io
+image_repo_prefix: ghcr.io/areeb8792/alg-ecom
+
+# CloudWatch Logging
+cloudwatch_log_group: "/algions/{{ app_environment | default('production') }}/containers"
+
+# Docker Compose Settings
+compose_version: "v2.29.7"
+docker_daemon_log_max_size: "50m"
+docker_daemon_log_max_files: "3"

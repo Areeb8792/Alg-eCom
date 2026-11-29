@@ -1,0 +1,63 @@
+---
+# ==============================================================================
+# Role: common — Base Host Hardening & Prerequisites
+# ==============================================================================
+
+- name: Update DNF cache
+  ansible.builtin.dnf:
+    update_cache: true
+
+- name: Install essential system packages
+  ansible.builtin.dnf:
+    name:
+      - curl
+      - git
+      - openssl
+      - ca-certificates
+      - tar
+      - gzip
+      - unzip
+      - jq
+      - nvme-cli
+      - e2fsprogs
+      - xfsprogs
+      - dnf-automatic
+    state: present
+
+- name: Enable automatic security updates via dnf-automatic
+  ansible.builtin.systemd:
+    name: dnf-automatic.timer
+    enabled: true
+    state: started
+
+- name: Create dedicated application group
+  ansible.builtin.group:
+    name: "{{ app_group }}"
+    state: present
+
+- name: Create dedicated application user
+  ansible.builtin.user:
+    name: "{{ app_user }}"
+    group: "{{ app_group }}"
+    shell: /bin/bash
+    home: "{{ app_dir }}"
+    create_home: false
+    state: present
+
+- name: Create application directory hierarchy
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0755'
+  loop:
+    - "{{ app_dir }}"
+    - "{{ app_dir }}/data"
+    - "{{ app_dir }}/backups"
+    - "{{ app_dir }}/scripts"
+    - "{{ app_dir }}/releases"
+    - "{{ app_dir }}/infra/nginx/ssl"
+    - "{{ app_dir }}/infra/nginx/conf.d"
+    - "{{ app_dir }}/infra/nginx/templates"
+    - "{{ app_dir }}/infra/postgres/init"

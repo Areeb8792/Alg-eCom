@@ -1,0 +1,16 @@
+---
+# ==============================================================================
+# Algions Platform — Application Deployment Playbook
+# Deploys versioned images, applies migrations, and verifies readiness.
+# ==============================================================================
+- name: Deploy Algions E-Commerce Application Release
+  hosts: all
+  become: true
+  gather_facts: true
+
+  roles:
+    - role: secrets
+      tags: [secrets]
+
+    - role: app_deploy
+      tags: [deploy, app]

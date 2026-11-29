@@ -1,0 +1,12 @@
+# ==============================================================================
+# Algions Platform — Ansible Production Group Variables
+# ==============================================================================
+
+app_environment: production
+
+# Secrets Manager Container Name (Matches Terraform secrets.tf)
+secrets_manager_secret_name: "algions-ecommerce/production/credentials"
+
+# Backup Configuration
+backup_retention_days: 30
+backup_schedule: "0 3 * * *" # Daily at 03:00 UTC
