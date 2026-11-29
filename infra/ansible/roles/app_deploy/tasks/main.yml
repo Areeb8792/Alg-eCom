@@ -51,6 +51,50 @@
     group: "{{ app_group }}"
     mode: '0755'
 
+- name: Check if current release metadata exists on host
+  ansible.builtin.stat:
+    path: "{{ app_dir }}/releases/current.json"
+  register: current_release_stat
+
+- name: Rotate current release metadata to previous known-good release
+  ansible.builtin.copy:
+    src: "{{ app_dir }}/releases/current.json"
+    dest: "{{ app_dir }}/releases/previous.json"
+    remote_src: true
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0644'
+  when: current_release_stat.stat.exists
+
+- name: Deploy release manifest to host
+  ansible.builtin.copy:
+    src: ../../../../../releases/manifest.json
+    dest: "{{ app_dir }}/releases/manifest-{{ release_version | default('v1.0.3') }}.json"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0644'
+
+- name: Record current release manifest metadata
+  ansible.builtin.copy:
+    content: >-
+      {"release_version": "{{ release_version | default('v1.0.3') }}", "commit_sha": "{{ release_commit_sha }}", "api_image": "{{ release_api_image }}", "web_image": "{{ release_web_image }}", "deployed_at": "{{ ansible_date_time.iso8601 }}"}
+    dest: "{{ app_dir }}/releases/current.json"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0644'
+
+- name: Persist immutable release images into .env for systemd reboot recovery
+  ansible.builtin.lineinfile:
+    path: "{{ app_dir }}/.env"
+    regexp: "^{{ item.key }}="
+    line: '{{ item.key }}="{{ item.value }}"'
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0600'
+  loop:
+    - { key: 'API_IMAGE', value: '{{ release_api_image }}' }
+    - { key: 'WEB_IMAGE', value: '{{ release_web_image }}' }
+
 - name: Pre-pull postgres:18-alpine for backup utility
   ansible.builtin.command:
     cmd: "docker pull postgres:18-alpine"

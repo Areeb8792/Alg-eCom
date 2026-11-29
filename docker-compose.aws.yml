@@ -82,8 +82,6 @@ services:
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin@algions.com}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD must be configured}
       DB_APP_PASSWORD: ${DB_APP_PASSWORD:-}
-      DB_MIGRATION_PASSWORD: ${DB_MIGRATION_PASSWORD:-}
-      DB_BACKUP_PASSWORD: ${DB_BACKUP_PASSWORD:-}
       DB_SSL: ${DB_SSL:-true}
       CORS_ORIGIN: ${CORS_ORIGIN:-https://localhost,http://localhost}
       LOG_LEVEL: ${LOG_LEVEL:-info}

@@ -38,9 +38,8 @@ resource "aws_iam_role" "github_infra_role" {
           }
           StringLike = {
             "token.actions.githubusercontent.com:sub" = [
-              "repo:${var.github_repository}:ref:refs/heads/main",
-              "repo:${var.github_repository}:ref:refs/heads/feature/*",
-              "repo:${var.github_repository}:pull_request"
+              "repo:${var.github_repository}:environment:production",
+              "repo:${var.github_repository}:ref:refs/heads/main"
             ]
           }
         }
@@ -122,9 +121,8 @@ resource "aws_iam_role" "github_deploy_role" {
           }
           StringLike = {
             "token.actions.githubusercontent.com:sub" = [
-              "repo:${var.github_repository}:ref:refs/heads/main",
-              "repo:${var.github_repository}:ref:refs/heads/feature/*",
-              "repo:${var.github_repository}:pull_request"
+              "repo:${var.github_repository}:environment:production",
+              "repo:${var.github_repository}:ref:refs/heads/main"
             ]
           }
         }

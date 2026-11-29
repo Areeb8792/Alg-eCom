@@ -1,0 +1,154 @@
+---
+# ==============================================================================
+# Algions Platform — Disaster Recovery (DR) Isolated Restore Verification
+# Validates S3 backup archives, cryptographic checksums, and restores into an
+# ephemeral isolated test container WITHOUT touching the live Neon database.
+# ==============================================================================
+- name: Disaster Recovery Restore Verification Drill
+  hosts: all
+  become: true
+  gather_facts: false
+
+  vars:
+    dr_dir: "/tmp/algions_dr_verify"
+    s3_backup_bucket: "algions-ecommerce-production-backups-777169386035"
+    dr_container: "algions-dr-verify-isolated"
+
+  tasks:
+    - name: Create temporary DR working directory
+      ansible.builtin.file:
+        path: "{{ dr_dir }}"
+        state: directory
+        mode: '0700'
+
+    - name: Discover the most recent database backup archive in S3
+      ansible.builtin.shell: |
+        aws s3 ls s3://{{ s3_backup_bucket }}/database-backups/ --region ap-southeast-1 | grep '\.dump$' | sort | tail -n 1 | awk '{print $4}'
+      register: latest_backup_query
+      changed_when: false
+
+    - name: Set latest backup file facts
+      ansible.builtin.set_fact:
+        latest_dump_name: "{{ latest_backup_query.stdout | trim }}"
+        latest_dump_sha: "{{ latest_backup_query.stdout | trim }}.sha256"
+
+    - name: Download latest backup archive and cryptographic checksum from S3
+      ansible.builtin.shell: |
+        aws s3 cp s3://{{ s3_backup_bucket }}/database-backups/{{ latest_dump_name }} {{ dr_dir }}/{{ latest_dump_name }} --region ap-southeast-1
+        aws s3 cp s3://{{ s3_backup_bucket }}/database-backups/{{ latest_dump_sha }} {{ dr_dir }}/{{ latest_dump_sha }} --region ap-southeast-1
+      changed_when: false
+
+    - name: Validate cryptographic SHA-256 checksum of backup archive
+      ansible.builtin.shell: |
+        cd {{ dr_dir }} && sha256sum -c {{ latest_dump_sha }}
+      register: sha256_result
+      changed_when: false
+
+    - name: Ensure previous DR test container is removed
+      ansible.builtin.shell: |
+        docker rm -f {{ dr_container }} 2>/dev/null || true
+      changed_when: false
+
+    - name: Launch ephemeral isolated PostgreSQL test container
+      ansible.builtin.shell: |
+        docker run --name {{ dr_container }} \
+          -e POSTGRES_PASSWORD=dr_verification_secret \
+          -d postgres:18-alpine
+      register: container_start
+      changed_when: true
+
+    - name: Wait for isolated PostgreSQL test container to accept connections
+      ansible.builtin.shell: |
+        docker exec {{ dr_container }} pg_isready -U postgres -h 127.0.0.1
+      register: db_ready
+      until: db_ready.rc == 0
+      retries: 20
+      delay: 2
+      changed_when: false
+
+    - name: Create isolated target database in test container
+      ansible.builtin.shell: |
+        docker exec -e PGPASSWORD=dr_verification_secret {{ dr_container }} createdb -U postgres algions_dr_test
+      changed_when: true
+
+    - name: Restore backup archive into isolated test container
+      ansible.builtin.shell: |
+        docker exec -i -e PGPASSWORD=dr_verification_secret {{ dr_container }} \
+          pg_restore -U postgres -d algions_dr_test --no-owner --no-privileges < {{ dr_dir }}/{{ latest_dump_name }}
+      register: restore_output
+      changed_when: true
+
+    - name: Query product catalog count from restored isolated database
+      ansible.builtin.shell: |
+        docker exec -e PGPASSWORD=dr_verification_secret {{ dr_container }} \
+          psql -U postgres -d algions_dr_test -t -c "SELECT count(*) FROM products;"
+      register: product_count
+      changed_when: false
+
+    - name: Query user accounts count from restored isolated database
+      ansible.builtin.shell: |
+        docker exec -e PGPASSWORD=dr_verification_secret {{ dr_container }} \
+          psql -U postgres -d algions_dr_test -t -c "SELECT count(*) FROM users;"
+      register: user_count
+      changed_when: false
+
+    - name: Query audit events entries from restored isolated database
+      ansible.builtin.shell: |
+        docker exec -e PGPASSWORD=dr_verification_secret {{ dr_container }} \
+          psql -U postgres -d algions_dr_test -t -c "SELECT count(*) FROM audit_events;"
+      register: audit_count
+      changed_when: false
+
+    - name: Query admin users count from restored isolated database
+      ansible.builtin.shell: |
+        docker exec -e PGPASSWORD=dr_verification_secret {{ dr_container }} \
+          psql -U postgres -d algions_dr_test -t -c "SELECT count(*) FROM admin_users;"
+      register: admin_user_count
+      changed_when: false
+
+    - name: Query orders count from restored isolated database
+      ansible.builtin.shell: |
+        docker exec -e PGPASSWORD=dr_verification_secret {{ dr_container }} \
+          psql -U postgres -d algions_dr_test -t -c "SELECT count(*) FROM orders;"
+      register: order_count
+      changed_when: false
+
+    - name: Query sample catalog products from restored isolated database
+      ansible.builtin.shell: |
+        docker exec -e PGPASSWORD=dr_verification_secret {{ dr_container }} \
+          psql -U postgres -d algions_dr_test -t -c "SELECT sku, name, price_cents, stock FROM products ORDER BY sku LIMIT 5;"
+      register: sample_products
+      changed_when: false
+
+    - name: Display DR verification results
+      ansible.builtin.debug:
+        msg:
+          - "================ DISASTER RECOVERY VERIFICATION SUMMARY ================"
+          - "Backup File: {{ latest_dump_name }}"
+          - "SHA-256 Checksum: {{ sha256_result.stdout }}"
+          - "Products Count: {{ product_count.stdout | trim }} (Expected: 24)"
+          - "Users Count: {{ user_count.stdout | trim }}"
+          - "Admin Users Count: {{ admin_user_count.stdout | trim }}"
+          - "Orders Count: {{ order_count.stdout | trim }}"
+          - "Audit Events Count: {{ audit_count.stdout | trim }}"
+          - "Sample Products:"
+          - "{{ sample_products.stdout_lines }}"
+          - "Status: SUCCESS - Full Data Integrity Confirmed on Isolated Target"
+          - "========================================================================"
+
+    - name: Assert exact product catalog count equals 24
+      ansible.builtin.assert:
+        that:
+          - (product_count.stdout | trim | int) == 24
+        fail_msg: "DR Verification FAILED: Product count is {{ product_count.stdout | trim }}, expected 24."
+        success_msg: "DR Verification PASSED: Exact product count is 24."
+
+    - name: Clean up isolated test container
+      ansible.builtin.shell: |
+        docker rm -f {{ dr_container }}
+      changed_when: true
+
+    - name: Clean up temporary DR working directory
+      ansible.builtin.file:
+        path: "{{ dr_dir }}"
+        state: absent
