@@ -7,6 +7,11 @@ on:
         description: 'Versioned release tag or Git commit SHA (e.g. v1.0.3) — mutable :latest is strictly forbidden'
         required: true
         default: 'v1.0.3'
+      simulate_smoke_failure:
+        description: 'Simulate a post-deployment verification failure to test automated rollback drill'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   id-token: write
@@ -152,8 +157,14 @@ jobs:
         id: smoke-test
         env:
           AWS_REGION_NAME: ${{ secrets.AWS_REGION || 'ap-southeast-1' }}
+          SIMULATE_FAILURE: ${{ github.event.inputs.simulate_smoke_failure }}
         run: |
           echo "=== Executing Post-Deployment Verification Probe ==="
+
+          if [ "$SIMULATE_FAILURE" = "true" ]; then
+            echo "::error title=SIMULATED_FAILURE_DRILL::Simulating critical smoke test probe failure to trigger automated rollback drill."
+            exit 1
+          fi
           PUBLIC_IP=$(aws ec2 describe-instances \
             --region "$AWS_REGION_NAME" \
             --filters "Name=tag:Application,Values=algions-ecommerce" "Name=instance-state-name,Values=running" \
