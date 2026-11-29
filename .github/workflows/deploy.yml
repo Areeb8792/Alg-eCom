@@ -107,7 +107,7 @@ jobs:
       - name: Configure AWS Credentials via OIDC
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN || 'arn:aws:iam::777169386035:role/algions-ecommerce-production-github-deploy-role' }}
           aws-region: ${{ secrets.AWS_REGION || 'ap-southeast-1' }}
           role-session-name: GitHubActions-Algions-Deploy
 
