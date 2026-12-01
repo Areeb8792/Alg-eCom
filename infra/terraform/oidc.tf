@@ -14,6 +14,7 @@ resource "aws_iam_openid_connect_provider" "github" {
   client_id_list = ["sts.amazonaws.com"]
   thumbprint_list = [
     "d367a47959a77b088bec4fe3e7dd3ec9ba733ab5",
+    "cbcfd09ce3cd22d99d94e58f92e9898fbee51a5e",
     "6938fd4d98bab03faadb97b34396831e3780aea1",
     "1c58760252c5f275e3537138e617577a12e8a4a2",
     "ab9d0263244dd0326eb67015705a667e79cfe998"
@@ -45,7 +46,9 @@ resource "aws_iam_role" "github_infra_role" {
             "token.actions.githubusercontent.com:sub" = [
               "repo:${var.github_repository}:*",
               "repo:${var.github_repository}*:*",
-              "repo:${lower(var.github_repository)}*:*"
+              "repo:${lower(var.github_repository)}*:*",
+              "repo:Areeb8792*/Alg-eCom*:*",
+              "repo:Areeb8792@150373171/Alg-eCom@1452627726:*"
             ]
           }
         }
@@ -202,7 +205,9 @@ resource "aws_iam_role" "github_deploy_role" {
             "token.actions.githubusercontent.com:sub" = [
               "repo:${var.github_repository}:*",
               "repo:${var.github_repository}*:*",
-              "repo:${lower(var.github_repository)}*:*"
+              "repo:${lower(var.github_repository)}*:*",
+              "repo:Areeb8792*/Alg-eCom*:*",
+              "repo:Areeb8792@150373171/Alg-eCom@1452627726:*"
             ]
           }
         }
