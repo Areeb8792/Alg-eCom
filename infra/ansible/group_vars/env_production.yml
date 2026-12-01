@@ -20,7 +20,7 @@ backup_retention_days: 30
 backup_schedule: "0 3 * * *" # Daily at 03:00 UTC
 
 # Immutable Release Image Digests (Pinned to verified production build digests)
-release_api_image: "ghcr.io/areeb8792/alg-ecom/api@sha256:f0915afbfdb7a08d17a35962bc116abee5ab9078964432a53d73197e2388c55c"
-release_web_image: "ghcr.io/areeb8792/alg-ecom/web@sha256:33b6c8fd488cea4f03410fc18c907ccf098b682d7d15b0f591fe0946c880d351"
-release_commit_sha: "a127dc43336c09b8177618fc36857a3c8359e088"
-release_version: "v1.0.4"
+release_api_image: "ghcr.io/areeb8792/alg-ecom/api@sha256:9258bc696c13603e8f24eae88028e49b03967212d2f28ff6c29755bc4d334ff1"
+release_web_image: "ghcr.io/areeb8792/alg-ecom/web@sha256:8766622159f417fe9bbba340cd058a39c99272de3830b0028c99c80b3721d524"
+release_commit_sha: "7364eeb2720938942bf007126c9fba5c4e9b7f50"
+release_version: "v1.0.5"

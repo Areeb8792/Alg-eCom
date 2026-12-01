@@ -1,20 +1,20 @@
 {
-  "release_version": "v1.0.4",
-  "commit_sha": "a127dc43336c09b8177618fc36857a3c8359e088",
-  "created_at": "2026-12-01T20:48:03Z",
+  "release_version": "v1.0.5",
+  "commit_sha": "7364eeb2720938942bf007126c9fba5c4e9b7f50",
+  "created_at": "2026-12-01T21:26:53Z",
   "environment": "production",
   "images": {
     "api": {
       "repository": "ghcr.io/areeb8792/alg-ecom/api",
-      "tag": "v1.0.4",
-      "digest": "sha256:f0915afbfdb7a08d17a35962bc116abee5ab9078964432a53d73197e2388c55c",
-      "ref": "ghcr.io/areeb8792/alg-ecom/api@sha256:f0915afbfdb7a08d17a35962bc116abee5ab9078964432a53d73197e2388c55c"
+      "tag": "v1.0.5",
+      "digest": "sha256:9258bc696c13603e8f24eae88028e49b03967212d2f28ff6c29755bc4d334ff1",
+      "ref": "ghcr.io/areeb8792/alg-ecom/api@sha256:9258bc696c13603e8f24eae88028e49b03967212d2f28ff6c29755bc4d334ff1"
     },
     "web": {
       "repository": "ghcr.io/areeb8792/alg-ecom/web",
-      "tag": "v1.0.4",
-      "digest": "sha256:33b6c8fd488cea4f03410fc18c907ccf098b682d7d15b0f591fe0946c880d351",
-      "ref": "ghcr.io/areeb8792/alg-ecom/web@sha256:33b6c8fd488cea4f03410fc18c907ccf098b682d7d15b0f591fe0946c880d351"
+      "tag": "v1.0.5",
+      "digest": "sha256:8766622159f417fe9bbba340cd058a39c99272de3830b0028c99c80b3721d524",
+      "ref": "ghcr.io/areeb8792/alg-ecom/web@sha256:8766622159f417fe9bbba340cd058a39c99272de3830b0028c99c80b3721d524"
     }
   }
 }
