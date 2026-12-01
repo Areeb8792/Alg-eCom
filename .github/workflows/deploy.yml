@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Versioned release tag or Git commit SHA (e.g. v1.0.3) — mutable :latest is strictly forbidden'
+        description: 'Versioned release tag or Git commit SHA (e.g. v1.0.4) — mutable :latest is strictly forbidden'
         required: true
-        default: 'v1.0.3'
+        default: 'v1.0.4'
       simulate_smoke_failure:
         description: 'Simulate a post-deployment verification failure to test automated rollback drill'
         required: false
