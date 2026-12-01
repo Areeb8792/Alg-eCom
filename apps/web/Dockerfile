@@ -39,9 +39,10 @@ COPY --from=builder /usr/src/app/apps/web/dist /usr/share/nginx/html
 COPY infra/nginx/nginx.conf /etc/nginx/nginx.conf
 COPY infra/nginx/default.conf /etc/nginx/conf.d/default.conf
 COPY infra/nginx/templates/default.conf.template /etc/nginx/templates/default.conf.template
+COPY infra/nginx/snippets /etc/nginx/snippets
 
 # Create directories for SSL certificates and Let's Encrypt webroot
-RUN mkdir -p /etc/nginx/ssl/live /var/www/certbot
+RUN mkdir -p /etc/nginx/ssl/live /etc/nginx/ssl/ip /var/www/certbot
 
 COPY apps/web/docker-entrypoint.sh /docker-entrypoint.sh
 RUN chmod +x /docker-entrypoint.sh

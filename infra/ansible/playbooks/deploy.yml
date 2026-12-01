@@ -1,7 +1,8 @@
 ---
 # ==============================================================================
 # Algions Platform — Application Deployment Playbook
-# Deploys versioned images, applies migrations, and verifies readiness.
+# Deploys secrets, TLS domain/IP certificates, versioned images, migrations,
+# and verifies health readiness.
 # ==============================================================================
 - name: Deploy Algions E-Commerce Application Release
   hosts: all
@@ -11,6 +12,9 @@
   roles:
     - role: secrets
       tags: [secrets]
+
+    - role: tls
+      tags: [tls, ssl]
 
     - role: app_deploy
       tags: [deploy, app]

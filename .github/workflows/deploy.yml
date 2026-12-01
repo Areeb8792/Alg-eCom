@@ -157,6 +157,7 @@ jobs:
         id: smoke-test
         env:
           AWS_REGION_NAME: ${{ secrets.AWS_REGION || 'ap-southeast-1' }}
+          APP_DOMAIN: algions.weareeb.tech
           SIMULATE_FAILURE: ${{ github.event.inputs.simulate_smoke_failure }}
         run: |
           echo "=== Executing Post-Deployment Verification Probe ==="
@@ -176,11 +177,27 @@ jobs:
             exit 1
           fi
 
-          echo "Target Public IP: ${PUBLIC_IP}"
+          RESOLVED_IP=$(getent ahostsv4 "$APP_DOMAIN" | awk 'NR==1{print $1}')
+          echo "Target Custom Domain: ${APP_DOMAIN} (Resolved: ${RESOLVED_IP:-none}, Expected EIP: ${PUBLIC_IP})"
+          if [ "$RESOLVED_IP" != "$PUBLIC_IP" ]; then
+            echo "::error title=DNS_MISMATCH::Domain ${APP_DOMAIN} resolved to '${RESOLVED_IP}' instead of EC2 EIP '${PUBLIC_IP}'."
+            exit 1
+          fi
 
-          # 1. Probe Readiness Endpoint (Publicly Trusted Let's Encrypt TLS via Nginx)
-          echo "Probing /api/v1/health/ready with strict TLS verification..."
-          READY_RESP=$(curl -s -w "\n%{http_code}" --max-time 15 "https://${PUBLIC_IP}/api/v1/health/ready")
+          # 1. Verify HTTP -> HTTPS 301 Redirect on Custom Domain
+          echo "Probing HTTP -> HTTPS redirect for http://${APP_DOMAIN}/api/v1/health/ready..."
+          REDIRECT_INFO=$(curl -s -o /dev/null -w "%{http_code}|%{redirect_url}" --max-time 15 "http://${APP_DOMAIN}/api/v1/health/ready")
+          REDIR_CODE=$(echo "$REDIRECT_INFO" | cut -d'|' -f1)
+          REDIR_LOC=$(echo "$REDIRECT_INFO" | cut -d'|' -f2)
+          if [ "$REDIR_CODE" != "301" ] || [ "$REDIR_LOC" != "https://${APP_DOMAIN}/api/v1/health/ready" ]; then
+            echo "::error title=REDIRECT_FAILED::Expected 301 -> https://${APP_DOMAIN}/api/v1/health/ready, got HTTP $REDIR_CODE -> '$REDIR_LOC'"
+            exit 1
+          fi
+          echo "✓ HTTP-to-HTTPS 301 redirect verified ($REDIR_LOC)."
+
+          # 2. Probe Readiness Endpoint on Custom Domain (Publicly Trusted Let's Encrypt TLS)
+          echo "Probing https://${APP_DOMAIN}/api/v1/health/ready with strict TLS verification..."
+          READY_RESP=$(curl -s -w "\n%{http_code}" --max-time 15 "https://${APP_DOMAIN}/api/v1/health/ready")
           HTTP_STATUS=$(echo "$READY_RESP" | tail -n1)
           BODY=$(echo "$READY_RESP" | head -n -1)
 
@@ -206,11 +223,11 @@ jobs:
             echo "::error title=DB_USER_MISMATCH::Database connection user is '$DB_USER' (expected 'algions_app')! Body: $BODY"
             exit 1
           fi
-          echo "✓ Readiness probe passed with trusted TLS (HTTP 200, status=ok, db=healthy, user=algions_app)."
+          echo "✓ Custom domain readiness probe passed with strict TLS (HTTP 200, status=ok, db=healthy, user=algions_app)."
 
-          # 2. Probe Catalog API Endpoint
-          echo "Probing /api/v1/products with strict TLS verification..."
-          PRODUCTS_RESP=$(curl -s -w "\n%{http_code}" --max-time 15 "https://${PUBLIC_IP}/api/v1/products")
+          # 3. Probe Catalog API Endpoint on Custom Domain
+          echo "Probing https://${APP_DOMAIN}/api/v1/products with strict TLS verification..."
+          PRODUCTS_RESP=$(curl -s -w "\n%{http_code}" --max-time 15 "https://${APP_DOMAIN}/api/v1/products")
           PROD_HTTP=$(echo "$PRODUCTS_RESP" | tail -n1)
           PROD_BODY=$(echo "$PRODUCTS_RESP" | head -n -1)
 
@@ -238,14 +255,23 @@ jobs:
           fi
           echo "✓ Products API responded with HTTP 200 (Total Catalog: $PROD_TOTAL, Page Count: $PROD_COUNT, Sample Slug: $FIRST_SLUG)."
 
-          # 3. Probe Storefront Landing Page
-          echo "Probing Storefront / with strict TLS verification..."
-          WEB_STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 "https://${PUBLIC_IP}/")
+          # 4. Probe Storefront Landing Page on Custom Domain
+          echo "Probing Storefront https://${APP_DOMAIN}/ with strict TLS verification..."
+          WEB_STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 "https://${APP_DOMAIN}/")
           if [ "$WEB_STATUS" != "200" ]; then
             echo "::error title=STOREFRONT_FAILED::Storefront returned HTTP $WEB_STATUS!"
             exit 1
           fi
-          echo "✓ Storefront probe passed (HTTP 200)."
+          echo "✓ Storefront probe passed on https://${APP_DOMAIN}/ (HTTP 200)."
+
+          # 5. Verify Preserved Elastic IP Fallback TLS
+          echo "Probing preserved Elastic IP https://${PUBLIC_IP}/api/v1/health/ready with strict TLS..."
+          IP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 "https://${PUBLIC_IP}/api/v1/health/ready")
+          if [ "$IP_STATUS" != "200" ]; then
+            echo "::error title=IP_FALLBACK_FAILED::Preserved Elastic IP HTTPS probe returned HTTP $IP_STATUS!"
+            exit 1
+          fi
+          echo "✓ Preserved Elastic IP fallback probe passed (HTTP 200)."
 
       - name: Trigger Automated Rollback on Deployment or Smoke Failure
         if: failure() && steps.ansible-deploy.conclusion != 'skipped'

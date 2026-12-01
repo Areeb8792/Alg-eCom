@@ -42,6 +42,7 @@ export const envSchema = z
     JWT_EXPIRES_IN: z.string().default('24h'),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
     CORS_ORIGIN: z.string().optional(),
+    FRONTEND_URL: z.string().optional(),
     ADMIN_USERNAME: z.string().default('admin@algions.com'),
     ADMIN_PASSWORD: z.string().default('AdminSecretPassword123!'),
     // Email / SMTP Adapter Configuration
@@ -139,6 +140,7 @@ export type Config = {
   JWT_EXPIRES_IN: string;
   LOG_LEVEL: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace';
   CORS_ORIGIN: string;
+  FRONTEND_URL: string;
   ADMIN_USERNAME: string;
   ADMIN_PASSWORD: string;
   SMTP_HOST?: string;
@@ -167,13 +169,15 @@ export function parseConfig(rawEnv: Record<string, unknown> = process.env): Conf
       ? ''
       : 'development_jwt_secret_32_characters_long_min';
 
-  // Environment-restricted default for CORS_ORIGIN
+  // Environment-restricted default for CORS_ORIGIN and FRONTEND_URL
   const defaultCors =
     data.NODE_ENV === 'production'
-      ? 'https://algions.com,https://localhost,http://localhost'
-      : 'http://localhost:3000,http://127.0.0.1:3000,http://localhost:80,http://127.0.0.1:80,http://localhost:4000,http://127.0.0.1:4000,https://localhost,https://127.0.0.1,https://algions.com';
+      ? 'https://algions.weareeb.tech,https://54.251.185.17,https://algions.com,https://localhost,http://localhost'
+      : 'http://localhost:3000,http://127.0.0.1:3000,http://localhost:80,http://127.0.0.1:80,http://localhost:4000,http://127.0.0.1:4000,https://localhost,https://127.0.0.1,https://algions.com,https://algions.weareeb.tech';
 
   const corsOrigin = data.CORS_ORIGIN && data.CORS_ORIGIN.trim() !== '' ? data.CORS_ORIGIN : defaultCors;
+  const defaultFrontendUrl = data.NODE_ENV === 'production' ? 'https://algions.weareeb.tech' : 'http://localhost:3000';
+  const frontendUrl = data.FRONTEND_URL && data.FRONTEND_URL.trim() !== '' ? data.FRONTEND_URL : defaultFrontendUrl;
 
   const dbUser = data.DB_USER || data.POSTGRES_USER || 'algions_user';
   const dbPassword = data.DB_PASSWORD || data.POSTGRES_PASSWORD || 'algions_password';
@@ -184,6 +188,7 @@ export function parseConfig(rawEnv: Record<string, unknown> = process.env): Conf
     DB_PASSWORD: dbPassword,
     JWT_SECRET: jwtSecret,
     CORS_ORIGIN: corsOrigin,
+    FRONTEND_URL: frontendUrl,
   };
 }
 

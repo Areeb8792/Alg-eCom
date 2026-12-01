@@ -8,7 +8,9 @@ aws_region: ap-southeast-1
 # Secrets Manager Container Name (Matches Terraform secrets.tf)
 secrets_manager_secret_name: "algions-ecommerce/production/credentials"
 
-# Public Elastic IP & ACME TLS Configuration
+# Custom Domain, Public Elastic IP & ACME TLS Configuration
+domain_name: "algions.weareeb.tech"
+frontend_url: "https://algions.weareeb.tech"
 elastic_ip: "54.251.185.17"
 certbot_webroot: "/var/lib/docker/volumes/algions_certbot_www/_data"
 certbot_email: "admin@algions.com"

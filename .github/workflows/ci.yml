@@ -28,7 +28,7 @@ jobs:
       DB_BACKUP_PASSWORD: algions_backup_ci_password_secure
       DATABASE_URL: postgresql://algions_app:algions_app_ci_password_secure@127.0.0.1:5432/algions_db
       JWT_SECRET: super_secure_ci_jwt_secret_at_least_32_characters_long
-      CORS_ORIGIN: 'http://localhost:3000,http://127.0.0.1:3000,http://localhost:80,http://127.0.0.1:80,http://localhost:4000,http://127.0.0.1:4000,https://localhost,https://127.0.0.1,https://algions.com'
+      CORS_ORIGIN: 'http://localhost:3000,http://127.0.0.1:3000,http://localhost:80,http://127.0.0.1:80,http://localhost:4000,http://127.0.0.1:4000,https://localhost,https://127.0.0.1,https://algions.com,https://algions.weareeb.tech'
       PORT: '4000'
       HOST: 0.0.0.0
       NODE_ENV: test

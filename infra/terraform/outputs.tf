@@ -30,7 +30,7 @@ output "elastic_ip" {
 
 output "application_url" {
   description = "Primary public URL for accessing the application"
-  value       = var.domain_name != "" ? "https://${var.domain_name}" : "http://${aws_eip.app_eip.public_ip}"
+  value       = var.domain_name != "" ? "https://${var.domain_name}" : "https://${aws_eip.app_eip.public_ip}"
 }
 
 

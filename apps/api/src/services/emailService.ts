@@ -367,7 +367,7 @@ export class EmailService {
       ``,
       `Your acquisition has been confirmed and reserved. Our atelier is currently preparing your pieces for bespoke packaging.`,
       ``,
-      `Track your shipment at: http://localhost:3000/track-order`,
+      `Track your shipment at: ${config.FRONTEND_URL}/track-order`,
       ``,
       `ALGIONS AI LABS // LOGISTICS PROTOCOL`,
     ].join('\n');

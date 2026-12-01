@@ -70,9 +70,9 @@ variable "github_repository" {
 }
 
 variable "domain_name" {
-  description = "Optional custom domain name for application HTTPS ingress (e.g. store.algions.com)"
+  description = "Custom domain name for application HTTPS ingress"
   type        = string
-  default     = ""
+  default     = "algions.weareeb.tech"
 }
 
 variable "route53_zone_id" {

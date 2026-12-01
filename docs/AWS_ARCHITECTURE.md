@@ -94,13 +94,13 @@ flowchart TD
 ## 3. Network Architecture & Traffic Flow
 
 ### Ingress Flow (Shopper Traffic)
-1. Inbound requests arrive at the **Elastic IP** associated with the EC2 host.
+1. Custom domain DNS (`algions.weareeb.tech`) resolves to the persistent **Elastic IP** (`54.251.185.17`) associated with the EC2 host.
 2. The **AWS Security Group** filters traffic, permitting only TCP 80 and TCP 443. All other ports (including SSH port 22 and PostgreSQL port 5432) are dropped at the hypervisor boundary.
-3. Traffic reaches **Nginx 1.25**:
-   - HTTP (80) requests receive an immediate 301 redirect to HTTPS.
-   - HTTPS (443) terminates TLS using active certificates (Let's Encrypt or initial fallback cert).
+3. Traffic reaches **Nginx 1.30**:
+   - HTTP (80) permits Let's Encrypt ACME HTTP-01 challenge requests under `/.well-known/acme-challenge/` and redirects all other traffic with `301 Moved Permanently` to `https://$host$request_uri`.
+   - HTTPS (443) terminates TLS via SNI using the Let's Encrypt domain certificate for `algions.weareeb.tech` (`/etc/nginx/ssl/live/`) while preserving the Let's Encrypt short-lived IP certificate (`/etc/nginx/ssl/ip/`) on the default fallback server block.
    - Static asset requests (`/`, `/assets/*`) are served directly from the compiled React Vite bundle.
-   - Dynamic API requests (`/api/*`) are reverse-proxied internally to `api:4000` with proxy headers (`X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto`).
+   - Dynamic API requests (`/api/*`) are reverse-proxied internally to `api:4000` with proxy headers (`X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto`), while `/api/v1/metrics` is blocked publicly (`403`).
 
 ### Control Plane Flow (DevOps Administration & CI/CD)
 1. **GitHub Actions** requests a short-lived JSON Web Token from the GitHub OIDC provider.

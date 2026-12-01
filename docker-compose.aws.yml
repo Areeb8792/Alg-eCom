@@ -83,7 +83,8 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD must be configured}
       DB_APP_PASSWORD: ${DB_APP_PASSWORD:-}
       DB_SSL: ${DB_SSL:-true}
-      CORS_ORIGIN: ${CORS_ORIGIN:-https://localhost,http://localhost}
+      CORS_ORIGIN: ${CORS_ORIGIN:-https://algions.weareeb.tech,https://54.251.185.17,https://localhost,http://localhost}
+      FRONTEND_URL: ${FRONTEND_URL:-https://algions.weareeb.tech}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       STORE_CURRENCY: ${STORE_CURRENCY:-INR}
       STORE_COUNTRY: ${STORE_COUNTRY:-IN}
@@ -112,23 +113,24 @@ services:
         max-size: "20m"
         max-file: "2"
 
-  # 4. Web Frontend & Edge Reverse Proxy (Nginx 1.25 + React SPA)
+  # 4. Web Frontend & Edge Reverse Proxy (Nginx 1.30 + React SPA)
   nginx:
     image: ${WEB_IMAGE:-ghcr.io/areeb8792/alg-ecom/web:latest}
     container_name: algions-nginx
     restart: unless-stopped
     environment:
-      SERVER_NAME: ${SERVER_NAME:-localhost}
+      SERVER_NAME: ${SERVER_NAME:-algions.weareeb.tech}
     ports:
       - "${HTTP_PORT:-80}:80"
       - "${HTTPS_PORT:-443}:443"
     volumes:
       - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./infra/nginx/templates:/etc/nginx/templates:ro
+      - ./infra/nginx/snippets:/etc/nginx/snippets:ro
       # Mounted writable (:rw) to resolve entrypoint template substitution conflict:
       - ./infra/nginx/default.conf:/etc/nginx/conf.d/default.conf:rw
       - ./infra/nginx/ssl:/etc/nginx/ssl
-      - certbot_conf:/etc/letsencrypt
+      - /etc/letsencrypt:/etc/letsencrypt:ro
       - certbot_www:/var/www/certbot
     depends_on:
       api:
@@ -228,7 +230,5 @@ volumes:
     name: algions_prometheus_data
   grafana_data:
     name: algions_grafana_data
-  certbot_conf:
-    name: algions_certbot_conf
   certbot_www:
     name: algions_certbot_www

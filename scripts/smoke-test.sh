@@ -6,6 +6,10 @@
 set -Eeuo pipefail
 
 BASE_URL="${1:-https://localhost}"
+CURL_TLS_FLAG=""
+if [[ "${BASE_URL}" == https://localhost* || "${BASE_URL}" == https://127.0.0.1* ]]; then
+    CURL_TLS_FLAG="-k"
+fi
 PASS_COUNT=0
 FAIL_COUNT=0
 
@@ -30,17 +34,17 @@ echo "================================================================="
 
 # 1. Liveness Probe
 echo "[Test 1] Health Liveness Probe"
-LIVE_CODE=$(curl -k -s -o /dev/null -w "%{http_code}" "${BASE_URL}/api/v1/health/live")
+LIVE_CODE=$(curl ${CURL_TLS_FLAG} -s -o /dev/null -w "%{http_code}" "${BASE_URL}/api/v1/health/live")
 assert_step "GET /api/v1/health/live returns 200" "200" "${LIVE_CODE}"
 
 # 2. Readiness Probe
 echo "[Test 2] Health Readiness Probe"
-READY_CODE=$(curl -k -s -o /dev/null -w "%{http_code}" "${BASE_URL}/api/v1/health/ready")
+READY_CODE=$(curl ${CURL_TLS_FLAG} -s -o /dev/null -w "%{http_code}" "${BASE_URL}/api/v1/health/ready")
 assert_step "GET /api/v1/health/ready returns 200" "200" "${READY_CODE}"
 
 # 3. Product Catalog
 echo "[Test 3] Product Catalog List"
-PRODUCTS_RESP=$(curl -k -s "${BASE_URL}/api/v1/products")
+PRODUCTS_RESP=$(curl ${CURL_TLS_FLAG} -s "${BASE_URL}/api/v1/products")
 FIRST_PRODUCT_ID=$(echo "${PRODUCTS_RESP}" | grep -o '"id":"[^"]*' | head -n 1 | cut -d'"' -f4 || echo "")
 assert_step "GET /api/v1/products returns valid product array" "data" "${PRODUCTS_RESP}"
 
@@ -51,7 +55,7 @@ fi
 
 # 4. Admin Authentication
 echo "[Test 4] Admin JWT Authentication"
-LOGIN_RESP=$(curl -k -s -X POST "${BASE_URL}/api/v1/admin/auth/login" \
+LOGIN_RESP=$(curl ${CURL_TLS_FLAG} -s -X POST "${BASE_URL}/api/v1/admin/auth/login" \
     -H "Content-Type: application/json" \
     -d '{"username":"admin@algions.com","password":"AdminSecretPassword123!"}')
 ADMIN_TOKEN=$(echo "${LOGIN_RESP}" | grep -o '"token":"[^"]*' | cut -d'"' -f4 || echo "")
@@ -59,7 +63,7 @@ assert_step "POST /api/v1/admin/auth/login returns JWT token" "token" "${LOGIN_R
 
 # 5. Admin Stock Adjustment
 echo "[Test 5] Protected Stock Adjustment with Audit Event"
-ADJUST_RESP=$(curl -k -s -X POST "${BASE_URL}/api/v1/admin/products/${FIRST_PRODUCT_ID}/stock-adjustments" \
+ADJUST_RESP=$(curl ${CURL_TLS_FLAG} -s -X POST "${BASE_URL}/api/v1/admin/products/${FIRST_PRODUCT_ID}/stock-adjustments" \
     -H "Content-Type: application/json" \
     -H "Authorization: Bearer ${ADMIN_TOKEN}" \
     -d '{"adjustment":5,"reason":"Automated smoke test stock increment"}')
@@ -71,7 +75,7 @@ IDEMPOTENCY_KEY="smoke-test-key-$(date +%s)-$RANDOM"
 ORDER_PAYLOAD="{\"customerEmail\":\"smoke@algions.com\",\"customerName\":\"Smoke Tester\",\"items\":[{\"productId\":\"${FIRST_PRODUCT_ID}\",\"quantity\":1}]}"
 
 ORDER_HEADER_FILE=$(mktemp)
-curl -k -s -D "${ORDER_HEADER_FILE}" -X POST "${BASE_URL}/api/v1/orders" \
+curl ${CURL_TLS_FLAG} -s -D "${ORDER_HEADER_FILE}" -X POST "${BASE_URL}/api/v1/orders" \
     -H "Content-Type: application/json" \
     -H "Idempotency-Key: ${IDEMPOTENCY_KEY}" \
     -d "${ORDER_PAYLOAD}" > /dev/null
@@ -82,7 +86,7 @@ assert_step "First Order Creation returns 201 Created" "201" "${ORDER_1_CODE}"
 # 7. Exact Idempotency Replay
 echo "[Test 7] Exact Idempotency Replay (Same Key, Same Payload)"
 REPLAY_HEADER_FILE=$(mktemp)
-curl -k -s -D "${REPLAY_HEADER_FILE}" -X POST "${BASE_URL}/api/v1/orders" \
+curl ${CURL_TLS_FLAG} -s -D "${REPLAY_HEADER_FILE}" -X POST "${BASE_URL}/api/v1/orders" \
     -H "Content-Type: application/json" \
     -H "Idempotency-Key: ${IDEMPOTENCY_KEY}" \
     -d "${ORDER_PAYLOAD}" > /dev/null
@@ -93,7 +97,7 @@ assert_step "Replayed request contains X-Idempotent-Replayed header" "true" "${R
 # 8. Idempotency Key Reuse Conflict (Same Key, Altered Payload)
 echo "[Test 8] Idempotency Key Conflict (Same Key, Altered Quantity)"
 CONFLICT_PAYLOAD="{\"customerEmail\":\"smoke@algions.com\",\"customerName\":\"Smoke Tester\",\"items\":[{\"productId\":\"${FIRST_PRODUCT_ID}\",\"quantity\":2}]}"
-CONFLICT_CODE=$(curl -k -s -o /dev/null -w "%{http_code}" -X POST "${BASE_URL}/api/v1/orders" \
+CONFLICT_CODE=$(curl ${CURL_TLS_FLAG} -s -o /dev/null -w "%{http_code}" -X POST "${BASE_URL}/api/v1/orders" \
     -H "Content-Type: application/json" \
     -H "Idempotency-Key: ${IDEMPOTENCY_KEY}" \
     -d "${CONFLICT_PAYLOAD}")

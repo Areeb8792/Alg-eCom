@@ -34,8 +34,8 @@ Ansible connects dynamically to the EC2 instance ID discovered via the AWS Syste
 | Playbook | Purpose | Target Roles / Tasks |
 | :--- | :--- | :--- |
 | `playbooks/provision.yml` | Full host baseline & security configuration | `common`, `storage`, `docker`, `secrets`, `database`, `tls`, `monitoring`, `backups`, `systemd` |
-| `playbooks/deploy.yml` | Application release delivery | `secrets`, `app_deploy` |
-| `playbooks/rollback.yml` | Automated emergency rollback | Restores previous release from `.deployment_history.json` |
+| `playbooks/deploy.yml` | Application release delivery & TLS sync | `secrets`, `tls`, `app_deploy` |
+| `playbooks/rollback.yml` | Automated emergency rollback | Restores previous release from `releases/previous.json` / `.deployment_history.json` |
 | `playbooks/backup.yml` | Manual database backup trigger | Runs `backup-db.sh` and syncs to S3 |
 | `playbooks/restore.yml` | Disaster recovery database restore | Prompts for confirmation and executes `restore-db.sh` |
 

@@ -150,17 +150,22 @@ cd ../../
 
 ## Phase 6: Post-Deployment Smoke Test & Verification
 
-Test application availability against the public Elastic IP:
+Test application availability against the custom production domain (`algions.weareeb.tech`) with strict TLS verification (and preserved Elastic IP fallback):
 
 ```bash
-# Verify health readiness probe
-curl -k -s "https://${ELASTIC_IP}/api/v1/health/ready" | jq .
+DOMAIN="algions.weareeb.tech"
 
-# Verify Prometheus metrics exporter
-curl -k -s "https://${ELASTIC_IP}/api/v1/metrics" | head -n 20
+# Verify HTTP -> HTTPS 301 redirect
+curl -sI "http://${DOMAIN}/api/v1/health/ready"
+
+# Verify health readiness probe (strict TLS, zero -k)
+curl -s "https://${DOMAIN}/api/v1/health/ready" | jq .
+
+# Verify public telemetry endpoint is blocked at Nginx edge (Expected HTTP 403)
+curl -sI "https://${DOMAIN}/api/v1/metrics"
 
 # Access the luxury fashion storefront in your browser:
-echo "Storefront URL: https://${ELASTIC_IP}"
+echo "Storefront URL: https://${DOMAIN}"
 ```
 
 ---

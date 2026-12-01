@@ -1,7 +1,8 @@
 ---
 # ==============================================================================
-# Role: tls — Publicly Trusted Let's Encrypt IP Certificate & Automated Renewal
-# Provisions short-lived (6-day) IP certificate for 54.251.185.17 with Certbot 5.x
+# Role: tls — Publicly Trusted Let's Encrypt Domain & IP Certificates & Renewal
+# Provisions standard domain certificate for {{ domain_name }} (algions.weareeb.tech)
+# and preserves short-lived (6-day) IP certificate for {{ elastic_ip }} (54.251.185.17).
 # ==============================================================================
 
 - name: Ensure Python 3.12 is installed for modern Certbot 5.x
@@ -22,37 +23,72 @@
     virtualenv: /opt/certbot
     state: present
 
-- name: Ensure TLS certificates directories exist
+- name: Ensure TLS certificate and webroot directories exist
   ansible.builtin.file:
-    path: "{{ item }}"
+    path: "{{ item.path }}"
     state: directory
-    owner: "{{ app_user }}"
-    group: "{{ app_group }}"
-    mode: '0750'
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
   loop:
-    - "{{ app_dir }}/infra/nginx/ssl/live"
-    - "{{ app_dir }}/scripts"
-    - "{{ certbot_webroot | default('/var/lib/docker/volumes/algions_certbot_www/_data') }}"
+    - { path: "{{ app_dir }}/infra/nginx/ssl/live", owner: "{{ app_user }}", group: "{{ app_group }}", mode: "0750" }
+    - { path: "{{ app_dir }}/infra/nginx/ssl/ip", owner: "{{ app_user }}", group: "{{ app_group }}", mode: "0750" }
+    - { path: "{{ app_dir }}/scripts", owner: "{{ app_user }}", group: "{{ app_group }}", mode: "0750" }
+    - { path: "{{ certbot_webroot | default('/var/lib/docker/volumes/algions_certbot_www/_data') }}", owner: "root", group: "root", mode: "0755" }
 
-- name: Check if Let's Encrypt certificate exists
+- name: Check existing Let's Encrypt and Nginx TLS certificate files
   ansible.builtin.stat:
-    path: "/etc/letsencrypt/live/{{ elastic_ip | default('54.251.185.17') }}/fullchain.pem"
-  register: le_cert_stat
+    path: "{{ item.path }}"
+  loop:
+    - { key: "le_domain", path: "/etc/letsencrypt/live/{{ domain_name | default('algions.weareeb.tech') }}/fullchain.pem" }
+    - { key: "le_ip", path: "/etc/letsencrypt/live/{{ elastic_ip | default('54.251.185.17') }}/fullchain.pem" }
+    - { key: "nginx_live", path: "{{ app_dir }}/infra/nginx/ssl/live/fullchain.pem" }
+    - { key: "nginx_ip", path: "{{ app_dir }}/infra/nginx/ssl/ip/fullchain.pem" }
+  register: tls_cert_stats
 
-- name: Check if bootstrap TLS certificate exists in Nginx live directory
-  ansible.builtin.stat:
-    path: "{{ app_dir }}/infra/nginx/ssl/live/fullchain.pem"
-  register: nginx_cert_stat
+- name: Build TLS certificate state dictionary
+  ansible.builtin.set_fact:
+    tls_stat_map: "{{ dict(tls_cert_stats.results | map(attribute='item.key') | zip(tls_cert_stats.results | map(attribute='stat.exists'))) }}"
 
-- name: Generate bootstrap fallback certificate if no certificates exist
+- name: Generate bootstrap fallback certificate for primary live slot if missing
   ansible.builtin.command: >
     openssl req -x509 -nodes -days 365 -newkey rsa:2048
     -keyout {{ app_dir }}/infra/nginx/ssl/live/privkey.pem
     -out {{ app_dir }}/infra/nginx/ssl/live/fullchain.pem
-    -subj "/C=US/ST=State/L=City/O=HEAVYWEIGHT/OU=DevOps/CN={{ elastic_ip | default('54.251.185.17') }}"
-  when: not le_cert_stat.stat.exists and not nginx_cert_stat.stat.exists
+    -subj "/C=US/ST=State/L=City/O=HEAVYWEIGHT/OU=DevOps/CN={{ domain_name | default(elastic_ip | default('54.251.185.17')) }}"
+  when: not tls_stat_map.le_domain and not tls_stat_map.nginx_live
 
-- name: Request Let's Encrypt short-lived IP certificate via HTTP-01
+- name: Generate bootstrap fallback certificate for Elastic IP slot if missing
+  ansible.builtin.command: >
+    openssl req -x509 -nodes -days 365 -newkey rsa:2048
+    -keyout {{ app_dir }}/infra/nginx/ssl/ip/privkey.pem
+    -out {{ app_dir }}/infra/nginx/ssl/ip/fullchain.pem
+    -subj "/C=US/ST=State/L=City/O=HEAVYWEIGHT/OU=DevOps/CN={{ elastic_ip | default('54.251.185.17') }}"
+  when: not tls_stat_map.le_ip and not tls_stat_map.nginx_ip
+
+- name: Check whether Nginx edge container is running for HTTP-01 challenge
+  ansible.builtin.command:
+    cmd: "docker ps -q -f name=^algions-nginx$"
+  register: nginx_running_check
+  changed_when: false
+  failed_when: false
+
+- name: Request Let's Encrypt certificate for custom domain via HTTP-01
+  ansible.builtin.command: >
+    /opt/certbot/bin/certbot certonly
+    --webroot -w {{ certbot_webroot | default('/var/lib/docker/volumes/algions_certbot_www/_data') }}
+    -d {{ domain_name }}
+    --non-interactive
+    --agree-tos
+    -m {{ certbot_email | default('admin@algions.com') }}
+    --cert-name {{ domain_name }}
+  when:
+    - domain_name is defined
+    - domain_name | length > 0
+    - not tls_stat_map.le_domain
+    - nginx_running_check.stdout | trim | length > 0
+
+- name: Request Let's Encrypt short-lived IP certificate via HTTP-01 (preserved fallback)
   ansible.builtin.command: >
     /opt/certbot/bin/certbot certonly
     --webroot -w {{ certbot_webroot | default('/var/lib/docker/volumes/algions_certbot_www/_data') }}
@@ -62,25 +98,51 @@
     --agree-tos
     -m {{ certbot_email | default('admin@algions.com') }}
     --cert-name {{ elastic_ip | default('54.251.185.17') }}
-  when: not le_cert_stat.stat.exists
+  when:
+    - elastic_ip is defined
+    - elastic_ip | length > 0
+    - not tls_stat_map.le_ip
+    - nginx_running_check.stdout | trim | length > 0
 
-- name: Copy active Let's Encrypt fullchain to Nginx live SSL directory
+- name: Refresh Let's Encrypt certificate existence status after issuance
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+  loop:
+    - { key: "le_domain", path: "/etc/letsencrypt/live/{{ domain_name | default('algions.weareeb.tech') }}/fullchain.pem" }
+    - { key: "le_ip", path: "/etc/letsencrypt/live/{{ elastic_ip | default('54.251.185.17') }}/fullchain.pem" }
+  register: le_post_stats
+
+- name: Build post-issuance certificate state dictionary
+  ansible.builtin.set_fact:
+    le_post_map: "{{ dict(le_post_stats.results | map(attribute='item.key') | zip(le_post_stats.results | map(attribute='stat.exists'))) }}"
+
+- name: Sync active Let's Encrypt domain certificate into Nginx live SSL directory
   ansible.builtin.copy:
-    src: "/etc/letsencrypt/live/{{ elastic_ip | default('54.251.185.17') }}/fullchain.pem"
-    dest: "{{ app_dir }}/infra/nginx/ssl/live/fullchain.pem"
+    src: "/etc/letsencrypt/live/{{ domain_name }}/{{ item.file }}"
+    dest: "{{ app_dir }}/infra/nginx/ssl/live/{{ item.file }}"
     remote_src: true
     owner: "{{ app_user }}"
     group: "{{ app_group }}"
-    mode: '0644'
+    mode: "{{ item.mode }}"
+  loop:
+    - { file: "fullchain.pem", mode: "0644" }
+    - { file: "privkey.pem", mode: "0600" }
+  when: domain_name is defined and domain_name | length > 0 and le_post_map.le_domain
+  register: domain_cert_sync
 
-- name: Copy active Let's Encrypt private key to Nginx live SSL directory
+- name: Sync preserved Let's Encrypt IP certificate into Nginx IP SSL directory
   ansible.builtin.copy:
-    src: "/etc/letsencrypt/live/{{ elastic_ip | default('54.251.185.17') }}/privkey.pem"
-    dest: "{{ app_dir }}/infra/nginx/ssl/live/privkey.pem"
+    src: "/etc/letsencrypt/live/{{ elastic_ip }}/{{ item.file }}"
+    dest: "{{ app_dir }}/infra/nginx/ssl/ip/{{ item.file }}"
     remote_src: true
     owner: "{{ app_user }}"
     group: "{{ app_group }}"
-    mode: '0600'
+    mode: "{{ item.mode }}"
+  loop:
+    - { file: "fullchain.pem", mode: "0644" }
+    - { file: "privkey.pem", mode: "0600" }
+  when: elastic_ip is defined and elastic_ip | length > 0 and le_post_map.le_ip
+  register: ip_cert_sync
 
 - name: Deploy automated certificate renewal deploy hook script
   ansible.builtin.template:
@@ -123,3 +185,11 @@
     name: algions-cert-renewal.timer
     enabled: true
     state: started
+
+- name: Reload Nginx edge proxy container when TLS certificates were updated
+  ansible.builtin.command:
+    cmd: "docker exec algions-nginx sh -c 'nginx -t && nginx -s reload'"
+  when:
+    - nginx_running_check.stdout | trim | length > 0
+    - (domain_cert_sync is changed) or (ip_cert_sync is changed)
+  changed_when: true

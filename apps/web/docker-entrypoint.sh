@@ -9,7 +9,7 @@ set -e
 SERVER_NAME="${SERVER_NAME:-localhost}"
 export SERVER_NAME
 
-mkdir -p /etc/nginx/ssl/live /var/www/certbot
+mkdir -p /etc/nginx/ssl/live /etc/nginx/ssl/ip /var/www/certbot
 
 # 1. Fallback SSL Certificate Bootstrap
 # If certificates are missing from /etc/nginx/ssl/live, generate an emergency self-signed cert
@@ -24,6 +24,14 @@ if [ ! -f /etc/nginx/ssl/live/fullchain.pem ] || [ ! -f /etc/nginx/ssl/live/priv
         -addext "subjectAltName=DNS:${SERVER_NAME},DNS:localhost,IP:127.0.0.1" 2>/dev/null || true
     chmod 600 /etc/nginx/ssl/live/privkey.pem || true
     chmod 644 /etc/nginx/ssl/live/fullchain.pem || true
+fi
+
+# Ensure fallback Elastic IP SSL slot exists when running in standalone/local mode
+if [ ! -f /etc/nginx/ssl/ip/fullchain.pem ] || [ ! -f /etc/nginx/ssl/ip/privkey.pem ]; then
+    cp /etc/nginx/ssl/live/fullchain.pem /etc/nginx/ssl/ip/fullchain.pem 2>/dev/null || true
+    cp /etc/nginx/ssl/live/privkey.pem /etc/nginx/ssl/ip/privkey.pem 2>/dev/null || true
+    chmod 600 /etc/nginx/ssl/ip/privkey.pem 2>/dev/null || true
+    chmod 644 /etc/nginx/ssl/ip/fullchain.pem 2>/dev/null || true
 fi
 
 # 2. Template substitution for Nginx server block

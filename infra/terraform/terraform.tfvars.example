@@ -16,8 +16,8 @@ backup_retention_days = 30
 log_retention_days    = 14
 github_repository     = "Areeb8792/Alg-eCom"
 
-# Optional Custom Domain & Route 53 Configuration:
-# domain_name     = "store.example.com"
+# Custom Domain & Optional Route 53 Configuration:
+domain_name     = "algions.weareeb.tech"
 # route53_zone_id = "Z0123456789ABCDEF"
 
 # Optional Infrastructure Alerting:

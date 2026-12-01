@@ -11,7 +11,8 @@ describe('Security & Governance: Configuration & Environment Hardening', () => {
     DATABASE_SSL: 'false',
     JWT_SECRET: 'production-super-secret-key-with-at-least-32-chars-long!',
     JWT_EXPIRES_IN: '1h',
-    CORS_ORIGIN: 'https://algions.com,https://api.algions.com',
+    CORS_ORIGIN: 'https://algions.weareeb.tech,https://algions.com,https://api.algions.com',
+    FRONTEND_URL: 'https://algions.weareeb.tech',
     RATE_LIMIT_WINDOW_MS: '900000',
     RATE_LIMIT_MAX_REQUESTS: '100',
     LOG_LEVEL: 'info'
@@ -52,7 +53,8 @@ describe('Security & Governance: Configuration & Environment Hardening', () => {
     const parsed = parseConfig(baseValidEnv);
     expect(parsed.NODE_ENV).toBe('production');
     expect(parsed.JWT_SECRET).toBe('production-super-secret-key-with-at-least-32-chars-long!');
-    expect(parsed.CORS_ORIGIN).toBe('https://algions.com,https://api.algions.com');
+    expect(parsed.CORS_ORIGIN).toBe('https://algions.weareeb.tech,https://algions.com,https://api.algions.com');
+    expect(parsed.FRONTEND_URL).toBe('https://algions.weareeb.tech');
   });
 
   it('Development/Test: should permit default development JWT secret and wildcard CORS', () => {
@@ -76,7 +78,8 @@ describe('Security & Governance: Production CORS Enforcement', () => {
     DATABASE_SSL: false,
     JWT_SECRET: 'production-super-secret-key-with-at-least-32-chars-long!',
     JWT_EXPIRES_IN: '1h',
-    CORS_ORIGIN: 'https://algions.com,https://api.algions.com',
+    CORS_ORIGIN: 'https://algions.weareeb.tech,https://algions.com,https://api.algions.com',
+    FRONTEND_URL: 'https://algions.weareeb.tech',
     RATE_LIMIT_WINDOW_MS: 900000,
     RATE_LIMIT_MAX_REQUESTS: 100,
     LOG_LEVEL: 'silent'
@@ -87,10 +90,10 @@ describe('Security & Governance: Production CORS Enforcement', () => {
   it('should accept requests matching explicitly configured production origin', async () => {
     const res = await request(prodApp)
       .get('/api/v1/health/live')
-      .set('Origin', 'https://algions.com');
+      .set('Origin', 'https://algions.weareeb.tech');
 
     expect(res.status).toBe(200);
-    expect(res.headers['access-control-allow-origin']).toBe('https://algions.com');
+    expect(res.headers['access-control-allow-origin']).toBe('https://algions.weareeb.tech');
   });
 
   it('should accept requests without an Origin header (server-to-server / health probes)', async () => {

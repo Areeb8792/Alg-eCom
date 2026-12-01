@@ -10,8 +10,8 @@ data "tls_certificate" "github" {
 
 # GitHub OIDC Identity Provider (Created or referenced if pre-existing)
 resource "aws_iam_openid_connect_provider" "github" {
-  url             = "https://token.actions.githubusercontent.com"
-  client_id_list  = ["sts.amazonaws.com"]
+  url            = "https://token.actions.githubusercontent.com"
+  client_id_list = ["sts.amazonaws.com"]
   thumbprint_list = [
     "d367a47959a77b088bec4fe3e7dd3ec9ba733ab5",
     "6938fd4d98bab03faadb97b34396831e3780aea1",
