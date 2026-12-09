@@ -1,0 +1,52 @@
+---
+# ==============================================================================
+# Algions Platform — Azure VM Service & Nginx Verification Playbook
+# ==============================================================================
+- name: Verify Algions Runtime State on Azure VM
+  hosts: azure_vm
+  become: true
+  gather_facts: false
+
+  vars:
+    app_dir: /opt/algions
+
+  tasks:
+    - name: Check Docker container statuses
+      ansible.builtin.command:
+        cmd: docker compose -f docker-compose.azure.yml ps --format json
+        chdir: "{{ app_dir }}"
+      register: compose_ps
+
+    - name: Validate Nginx configuration syntax inside container
+      ansible.builtin.command:
+        cmd: docker exec algions-az-nginx nginx -t
+      register: nginx_test
+
+    - name: Check API liveness endpoint
+      ansible.builtin.uri:
+        url: "http://127.0.0.1/api/v1/health/live"
+        status_code: 200
+        return_content: true
+      register: live_check
+
+    - name: Check API readiness endpoint
+      ansible.builtin.uri:
+        url: "http://127.0.0.1/api/v1/health/ready"
+        status_code: 200
+        return_content: true
+      register: ready_check
+
+    - name: Check Frontend SPA response
+      ansible.builtin.uri:
+        url: "http://127.0.0.1/"
+        status_code: 200
+      register: web_check
+
+    - name: Print verification summary
+      ansible.builtin.debug:
+        msg:
+          - "Containers: {{ compose_ps.stdout_lines }}"
+          - "Nginx check: {{ nginx_test.stderr_lines }}"
+          - "Liveness: {{ live_check.json }}"
+          - "Readiness: {{ ready_check.json }}"
+          - "Frontend status: {{ web_check.status }}"

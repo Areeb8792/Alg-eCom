@@ -1,0 +1,12 @@
+app_name            = "algions"
+environment         = "staging"
+location            = "indiasouthcentral"
+vm_size             = "Standard_B1ms"
+admin_username      = "azureuser"
+ssh_public_key_path = "~/.ssh/algions_azure_ed25519.pub"
+allowed_ssh_cidrs   = ["YOUR_PUBLIC_IP/32"]
+allowed_http_cidrs  = ["0.0.0.0/0"]
+log_retention_days  = 30
+log_daily_quota_gb  = 0.5
+enable_sentinel     = false
+enable_ama          = true

@@ -1,0 +1,306 @@
+---
+# ==============================================================================
+# Algions Platform — Azure Linux VM Provisioning & Docker App Deployment
+# Target: Ubuntu 24.04 LTS on Microsoft Azure
+# ==============================================================================
+- name: Provision and Deploy Algions Platform on Azure VM
+  hosts: azure_vm
+  become: true
+  gather_facts: true
+
+  vars:
+    app_dir: /opt/algions
+    app_user: algions
+    app_group: algions
+    release_api_image: "ghcr.io/areeb8792/alg-ecom/api@sha256:9258bc696c13603e8f24eae88028e49b03967212d2f28ff6c29755bc4d334ff1"
+    release_web_image: "ghcr.io/areeb8792/alg-ecom/web@sha256:8766622159f417fe9bbba340cd058a39c99272de3830b0028c99c80b3721d524"
+    release_version: "v1.0.5"
+
+  tasks:
+    - name: Update apt cache and install prerequisite packages
+      ansible.builtin.apt:
+        update_cache: true
+        name:
+          - ca-certificates
+          - curl
+          - gnupg
+          - jq
+          - openssl
+          - ufw
+          - fail2ban
+          - rsyslog
+        state: present
+
+    - name: Ensure rsyslog is enabled and running for AMA Syslog collection
+      ansible.builtin.systemd:
+        name: rsyslog
+        enabled: true
+        state: started
+
+    - name: Ensure fail2ban is enabled and running for SSH brute-force protection
+      ansible.builtin.systemd:
+        name: fail2ban
+        enabled: true
+        state: started
+
+    - name: Configure 2GB swapfile for memory stability on low-cost B-series VM
+      ansible.builtin.shell: |
+        if [ ! -f /swapfile ]; then
+          fallocate -l 2G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=2048
+          chmod 600 /swapfile
+          mkswap /swapfile
+          swapon /swapfile
+          grep -q '/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+          sysctl -w vm.swappiness=10
+        fi
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Harden SSH daemon (disable password and root login)
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: "^{{ item.key }}"
+        line: "{{ item.key }} {{ item.value }}"
+        state: present
+      loop:
+        - { key: "PasswordAuthentication", value: "no" }
+        - { key: "PermitRootLogin", value: "no" }
+        - { key: "PubkeyAuthentication", value: "yes" }
+      notify: Restart SSH
+
+    - name: Configure UFW host firewall (SSH + HTTP only)
+      ansible.builtin.shell: |
+        ufw --force reset
+        ufw default deny incoming
+        ufw default allow outgoing
+        ufw allow 22/tcp
+        ufw allow 80/tcp
+        ufw --force enable
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Add Docker official GPG key and apt repository
+      ansible.builtin.shell: |
+        install -m 0755 -d /etc/apt/keyrings
+        curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+        chmod a+r /etc/apt/keyrings/docker.asc
+        echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" > /etc/apt/sources.list.d/docker.list
+      args:
+        executable: /bin/bash
+        creates: /etc/apt/sources.list.d/docker.list
+
+    - name: Install Docker Engine and Docker Compose plugin
+      ansible.builtin.apt:
+        update_cache: true
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-compose-plugin
+        state: present
+
+    - name: Configure Docker daemon with bounded JSON logging
+      ansible.builtin.copy:
+        dest: /etc/docker/daemon.json
+        mode: '0644'
+        content: |
+          {
+            "log-driver": "json-file",
+            "log-opts": {
+              "max-size": "20m",
+              "max-file": "3"
+            }
+          }
+      notify: Restart Docker
+
+    - name: Ensure Docker service is enabled and running
+      ansible.builtin.systemd:
+        name: docker
+        enabled: true
+        state: started
+
+    - name: Create application group and user
+      ansible.builtin.group:
+        name: "{{ app_group }}"
+        state: present
+
+    - name: Create application service user
+      ansible.builtin.user:
+        name: "{{ app_user }}"
+        group: "{{ app_group }}"
+        groups: docker
+        append: true
+        shell: /bin/bash
+        home: "{{ app_dir }}"
+        create_home: false
+        state: present
+
+    - name: Create application directory hierarchy
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ app_user }}"
+        group: "{{ app_group }}"
+        mode: '0755'
+      loop:
+        - "{{ app_dir }}"
+        - "{{ app_dir }}/releases"
+        - "{{ app_dir }}/backups"
+        - "{{ app_dir }}/scripts"
+        - "{{ app_dir }}/infra/nginx"
+        - "{{ app_dir }}/infra/azure/nginx"
+
+    - name: Copy Azure Blob Managed Identity backup script
+      ansible.builtin.copy:
+        src: ../../../../scripts/backup-db-azure.sh
+        dest: "{{ app_dir }}/scripts/backup-db-azure.sh"
+        owner: "{{ app_user }}"
+        group: "{{ app_group }}"
+        mode: '0750'
+
+    - name: Copy Azure Log Analytics telemetry shipper
+      ansible.builtin.copy:
+        src: ../../../../scripts/azure-log-shipper.py
+        dest: "{{ app_dir }}/scripts/azure-log-shipper.py"
+        owner: root
+        group: root
+        mode: '0750'
+
+    - name: Configure Log Analytics telemetry cron job when credentials provided
+      ansible.builtin.cron:
+        name: "algions-azure-log-shipper"
+        minute: "*/2"
+        job: "AZ_LAW_WORKSPACE_ID={{ law_workspace_id }} AZ_LAW_SHARED_KEY={{ law_shared_key }} /usr/bin/python3 {{ app_dir }}/scripts/azure-log-shipper.py >/var/log/algions-shipper.log 2>&1"
+        state: present
+      when: law_workspace_id is defined and law_shared_key is defined and law_workspace_id != ""
+
+    - name: Trigger initial Log Analytics telemetry ingestion
+      ansible.builtin.shell: |
+        AZ_LAW_WORKSPACE_ID={{ law_workspace_id }} AZ_LAW_SHARED_KEY={{ law_shared_key }} /usr/bin/python3 {{ app_dir }}/scripts/azure-log-shipper.py
+      args:
+        executable: /bin/bash
+      when: law_workspace_id is defined and law_shared_key is defined and law_workspace_id != ""
+
+    - name: Copy Azure Docker Compose file
+      ansible.builtin.copy:
+        src: ../../../../docker-compose.azure.yml
+        dest: "{{ app_dir }}/docker-compose.azure.yml"
+        owner: "{{ app_user }}"
+        group: "{{ app_group }}"
+        mode: '0644'
+
+    - name: Copy shared Nginx base configuration
+      ansible.builtin.copy:
+        src: ../../../../infra/nginx/nginx.conf
+        dest: "{{ app_dir }}/infra/nginx/nginx.conf"
+        owner: "{{ app_user }}"
+        group: "{{ app_group }}"
+        mode: '0644'
+
+    - name: Copy Azure HTTP Nginx site configuration
+      ansible.builtin.copy:
+        src: ../../nginx/default.conf
+        dest: "{{ app_dir }}/infra/azure/nginx/default.conf"
+        owner: "{{ app_user }}"
+        group: "{{ app_group }}"
+        mode: '0644'
+
+    - name: Generate isolated runtime .env file if absent
+      ansible.builtin.shell: |
+        if [ ! -f "{{ app_dir }}/.env" ]; then
+          DB_PASS=$(openssl rand -hex 16)
+          JWT_SEC=$(openssl rand -hex 32)
+          ADM_PASS=$(openssl rand -hex 12)
+          cat > "{{ app_dir }}/.env" <<EOF
+        NODE_ENV=production
+        POSTGRES_DB=algions_db
+        POSTGRES_USER=algions_admin
+        POSTGRES_PASSWORD=${DB_PASS}
+        JWT_SECRET=${JWT_SEC}
+        ADMIN_USERNAME=admin@algions.com
+        ADMIN_PASSWORD=${ADM_PASS}
+        CORS_ORIGIN=http://{{ ansible_host }},http://localhost
+        FRONTEND_URL=http://{{ ansible_host }}
+        API_IMAGE={{ release_api_image }}
+        WEB_IMAGE={{ release_web_image }}
+        EOF
+          chown {{ app_user }}:{{ app_group }} "{{ app_dir }}/.env"
+          chmod 600 "{{ app_dir }}/.env"
+        fi
+      args:
+        executable: /bin/bash
+
+    - name: Rotate release metadata for rollback tracking
+      ansible.builtin.shell: |
+        if [ -f "{{ app_dir }}/releases/current.json" ]; then
+          cp "{{ app_dir }}/releases/current.json" "{{ app_dir }}/releases/previous.json"
+        fi
+        cat > "{{ app_dir }}/releases/current.json" <<EOF
+        {"release_version":"{{ release_version }}","api_image":"{{ release_api_image }}","web_image":"{{ release_web_image }}","deployed_at":"$(date -u +%Y-%m-%dT%H:%M:%SZ)"}
+        EOF
+        chown {{ app_user }}:{{ app_group }} "{{ app_dir }}/releases/"*.json
+      args:
+        executable: /bin/bash
+
+    - name: Pull immutable GHCR and Postgres container images
+      ansible.builtin.command:
+        cmd: docker compose -f docker-compose.azure.yml pull
+        chdir: "{{ app_dir }}"
+
+    - name: Start isolated PostgreSQL service
+      ansible.builtin.command:
+        cmd: docker compose -f docker-compose.azure.yml up -d postgres
+        chdir: "{{ app_dir }}"
+
+    - name: Wait for PostgreSQL container to become healthy
+      ansible.builtin.command:
+        cmd: docker inspect --format='{{ '{{' }}.State.Health.Status{{ '}}' }}' algions-az-postgres
+      register: pg_health
+      until: pg_health.stdout == "healthy"
+      retries: 20
+      delay: 3
+
+    - name: Run database schema migration against isolated Azure PostgreSQL
+      ansible.builtin.command:
+        cmd: docker compose -f docker-compose.azure.yml --profile migration run --rm migration
+        chdir: "{{ app_dir }}"
+
+    - name: Start API and Nginx containers
+      ansible.builtin.command:
+        cmd: docker compose -f docker-compose.azure.yml up -d --remove-orphans
+        chdir: "{{ app_dir }}"
+
+    - name: Wait for API liveness and readiness endpoints
+      ansible.builtin.uri:
+        url: "http://127.0.0.1/api/v1/health/ready"
+        status_code: 200
+        return_content: true
+      register: ready_check
+      until: ready_check.status == 200
+      retries: 20
+      delay: 3
+
+    - name: Verify frontend HTTP 200 response
+      ansible.builtin.uri:
+        url: "http://127.0.0.1/"
+        status_code: 200
+      register: web_check
+
+    - name: Display health check verification output
+      ansible.builtin.debug:
+        msg:
+          - "Readiness endpoint: {{ ready_check.json }}"
+          - "Frontend HTTP status: {{ web_check.status }}"
+
+  handlers:
+    - name: Restart SSH
+      ansible.builtin.systemd:
+        name: ssh
+        state: restarted
+
+    - name: Restart Docker
+      ansible.builtin.systemd:
+        name: docker
+        state: restarted

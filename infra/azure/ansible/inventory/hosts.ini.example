@@ -1,0 +1,3 @@
+[azure_vm]
+# Generated dynamically from Terraform outputs; example:
+# algions-azure-vm ansible_host=20.0.0.10 ansible_user=azureuser ansible_ssh_private_key_file=~/.ssh/algions_azure_ed25519

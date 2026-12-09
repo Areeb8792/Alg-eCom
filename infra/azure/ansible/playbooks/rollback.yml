@@ -1,0 +1,53 @@
+---
+# ==============================================================================
+# Algions Platform — Azure VM Deployment Rollback Playbook
+# Reverts containers to the previously recorded release digest in previous.json.
+# ==============================================================================
+- name: Rollback Algions Deployment on Azure VM
+  hosts: azure_vm
+  become: true
+  gather_facts: false
+
+  vars:
+    app_dir: /opt/algions
+
+  tasks:
+    - name: Verify previous release metadata exists
+      ansible.builtin.stat:
+        path: "{{ app_dir }}/releases/previous.json"
+      register: prev_release
+
+    - name: Fail safely if no previous release exists
+      ansible.builtin.fail:
+        msg: "No previous.json release manifest found on {{ inventory_hostname }}. Cannot roll back."
+      when: not prev_release.stat.exists
+
+    - name: Load previous release metadata
+      ansible.builtin.slurp:
+        src: "{{ app_dir }}/releases/previous.json"
+      register: prev_json_raw
+
+    - name: Parse previous release images
+      ansible.builtin.set_fact:
+        prev_meta: "{{ prev_json_raw.content | b64decode | from_json }}"
+
+    - name: Update .env with previous release images
+      ansible.builtin.lineinfile:
+        path: "{{ app_dir }}/.env"
+        regexp: "^{{ item.key }}="
+        line: "{{ item.key }}={{ item.value }}"
+      loop:
+        - { key: "API_IMAGE", value: "{{ prev_meta.api_image }}" }
+        - { key: "WEB_IMAGE", value: "{{ prev_meta.web_image }}" }
+
+    - name: Restart services with previous release images
+      ansible.builtin.command:
+        cmd: docker compose -f docker-compose.azure.yml up -d --remove-orphans
+        chdir: "{{ app_dir }}"
+
+    - name: Verify health readiness after rollback
+      ansible.builtin.uri:
+        url: "http://127.0.0.1/api/v1/health/ready"
+        status_code: 200
+      retries: 15
+      delay: 3

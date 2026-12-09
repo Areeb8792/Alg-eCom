@@ -1,0 +1,148 @@
+# ==============================================================================
+# Algions Platform — Azure VM Isolated Docker Compose Architecture
+# Uses immutable GHCR images from releases/manifest.json and an isolated
+# container-local PostgreSQL instance (never touches AWS/Neon production DB).
+# ==============================================================================
+name: algions-azure
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: algions-az-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-algions_db}
+      POSTGRES_USER: ${POSTGRES_USER:-algions_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be configured}
+    volumes:
+      - pgdata_azure:/var/lib/postgresql/data
+    networks:
+      - internal_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-algions_admin} -d ${POSTGRES_DB:-algions_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  migration:
+    image: ${API_IMAGE:-ghcr.io/areeb8792/alg-ecom/api@sha256:9258bc696c13603e8f24eae88028e49b03967212d2f28ff6c29755bc4d334ff1}
+    container_name: algions-az-migration
+    restart: "no"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-algions_admin}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-algions_db}
+      DB_SSL: "false"
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be configured}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD must be configured}
+    command: ["node", "dist/database/migrate.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - internal_network
+    profiles:
+      - migration
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "2"
+
+  api:
+    image: ${API_IMAGE:-ghcr.io/areeb8792/alg-ecom/api@sha256:9258bc696c13603e8f24eae88028e49b03967212d2f28ff6c29755bc4d334ff1}
+    container_name: algions-az-api
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: "--max-old-space-size=384"
+      HOST: 0.0.0.0
+      PORT: 4000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-algions_admin}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-algions_db}
+      DB_POOL_MIN: ${DB_POOL_MIN:-2}
+      DB_POOL_MAX: ${DB_POOL_MAX:-8}
+      DB_SSL: "false"
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be configured}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin@algions.com}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD must be configured}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      STORE_CURRENCY: ${STORE_CURRENCY:-INR}
+      STORE_COUNTRY: ${STORE_COUNTRY:-IN}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-HEAVYWEIGHT Protocol <noreply@algions.com>}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - internal_network
+    healthcheck:
+      test: ["CMD", "node", "-e", "const http = require('http'); http.get('http://localhost:4000/api/v1/health/live', (r) => process.exit(r.statusCode === 200 ? 0 : 1));"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.75'
+          memory: 512M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  nginx:
+    image: ${WEB_IMAGE:-ghcr.io/areeb8792/alg-ecom/web@sha256:8766622159f417fe9bbba340cd058a39c99272de3830b0028c99c80b3721d524}
+    container_name: algions-az-nginx
+    restart: unless-stopped
+    entrypoint: ["nginx", "-g", "daemon off;"]
+    ports:
+      - "${HTTP_PORT:-80}:80"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./infra/azure/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - internal_network
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/api/v1/health/live || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 150M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+volumes:
+  pgdata_azure:
+
+networks:
+  internal_network:
+    driver: bridge

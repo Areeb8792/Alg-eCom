@@ -1,0 +1,148 @@
+name: Azure Infrastructure Plan & Deploy
+
+on:
+  push:
+    branches:
+      - feature/azure-integration
+    paths:
+      - 'infra/azure/**'
+      - 'docker-compose.azure.yml'
+      - '.github/workflows/azure-deploy.yml'
+  pull_request:
+    paths:
+      - 'infra/azure/**'
+      - 'docker-compose.azure.yml'
+      - '.github/workflows/azure-deploy.yml'
+  workflow_dispatch:
+    inputs:
+      deploy_action:
+        description: 'Action to run on Azure'
+        required: true
+        default: 'plan'
+        type: choice
+        options:
+          - plan
+          - apply
+          - rollback
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  validate-and-scan:
+    name: Validate Terraform, Ansible & Container Images
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+
+      - name: Terraform Format & Validate (Azure)
+        run: |
+          terraform -chdir=infra/azure/terraform fmt -check
+          terraform -chdir=infra/azure/terraform init -backend=false
+          terraform -chdir=infra/azure/terraform validate
+
+      - name: Validate Ansible Playbooks Syntax
+        run: |
+          pip install --quiet ansible-core
+          ANSIBLE_CONFIG=infra/azure/ansible/ansible.cfg ansible-playbook --syntax-check -i "localhost," infra/azure/ansible/playbooks/provision_and_deploy.yml
+          ANSIBLE_CONFIG=infra/azure/ansible/ansible.cfg ansible-playbook --syntax-check -i "localhost," infra/azure/ansible/playbooks/rollback.yml
+
+      - name: Scan GHCR Pinned Images with Trivy
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: 'ghcr.io/areeb8792/alg-ecom/api@sha256:9258bc696c13603e8f24eae88028e49b03967212d2f28ff6c29755bc4d334ff1'
+          format: 'table'
+          exit-code: '0'
+          severity: 'CRITICAL,HIGH'
+
+  terraform-plan-azure:
+    name: Azure OIDC Plan
+    needs: validate-and-scan
+    if: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_TENANT_ID != '' && vars.AZURE_SUBSCRIPTION_ID != '' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Azure Login via OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+
+      - name: Terraform Init & Plan (Azure State Only)
+        env:
+          ARM_USE_OIDC: true
+          ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+        run: |
+          terraform -chdir=infra/azure/terraform init
+          terraform -chdir=infra/azure/terraform plan -input=false -var="allowed_ssh_cidrs=[\"127.0.0.1/32\"]"
+
+  deploy-azure:
+    name: Deploy to Azure VM (Manual Approval Required)
+    needs: terraform-plan-azure
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.deploy_action == 'apply'
+    environment: azure-production
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Azure Login via OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy & Verify Application Health via Ansible
+        env:
+          ANSIBLE_CONFIG: infra/azure/ansible/ansible.cfg
+        run: |
+          echo "Requires AZURE_VM_IP and AZURE_SSH_PRIVATE_KEY secrets configured in azure-production environment"
+          mkdir -p ~/.ssh
+          echo "${{ secrets.AZURE_SSH_PRIVATE_KEY }}" > ~/.ssh/azure_deploy_key
+          chmod 600 ~/.ssh/azure_deploy_key
+          printf "[azure_vm]\nalgions-azure-vm ansible_host=%s ansible_user=azureuser ansible_ssh_private_key_file=~/.ssh/azure_deploy_key\n" "${{ secrets.AZURE_VM_IP }}" > /tmp/azure_hosts.ini
+          ansible-playbook -i /tmp/azure_hosts.ini infra/azure/ansible/playbooks/provision_and_deploy.yml
+          curl -fsS "http://${{ secrets.AZURE_VM_IP }}/api/v1/health/ready"
+
+  rollback-azure:
+    name: Rollback Azure VM Deployment
+    needs: validate-and-scan
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.deploy_action == 'rollback'
+    environment: azure-production
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Execute Ansible Rollback & Verify Health
+        env:
+          ANSIBLE_CONFIG: infra/azure/ansible/ansible.cfg
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.AZURE_SSH_PRIVATE_KEY }}" > ~/.ssh/azure_deploy_key
+          chmod 600 ~/.ssh/azure_deploy_key
+          printf "[azure_vm]\nalgions-azure-vm ansible_host=%s ansible_user=azureuser ansible_ssh_private_key_file=~/.ssh/azure_deploy_key\n" "${{ secrets.AZURE_VM_IP }}" > /tmp/azure_hosts.ini
+          ansible-playbook -i /tmp/azure_hosts.ini infra/azure/ansible/playbooks/rollback.yml
+          curl -fsS "http://${{ secrets.AZURE_VM_IP }}/api/v1/health/ready"

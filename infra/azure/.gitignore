@@ -1,0 +1,11 @@
+# Terraform local artifacts & secrets
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+tfplan
+*.tfvars
+!terraform.tfvars.example
+
+# Dynamic Ansible inventory with live IPs
+ansible/inventory/hosts.ini
